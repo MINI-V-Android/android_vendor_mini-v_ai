@@ -1,109 +1,97 @@
 package {
-    default_applicable_licenses: ["Android-Apache-2.0"],
+    default_applicable_licenses: ["miniv_b13043_llama_cpp_license"],
+}
+
+license {
+    name: "miniv_b13043_llama_cpp_license",
+    license_kinds: ["SPDX-license-identifier-MIT"],
+    license_text: ["b13043/LICENSE"],
 }
 
 cc_defaults {
     name: "miniv_npu_prebuilt_defaults",
     vendor: true,
-    check_elf_files: false,
+    compile_multilib: "64",
     strip: { none: true },
 }
 
-// ── dlopen 스캔용 (miniv-npu/, ggml_backend_load_all_from_path 대상) ──
-cc_prebuilt_library_shared {
-    name: "libggml-base-npu-prebuilt",
-    defaults: ["miniv_npu_prebuilt_defaults"],
-    srcs: ["lib64/libggml-base.so"],
-    relative_install_path: "miniv-npu",
-    stem: "libggml-base",
-}
-cc_prebuilt_library_shared {
-    name: "libggml-npu-prebuilt",
-    defaults: ["miniv_npu_prebuilt_defaults"],
-    srcs: ["lib64/libggml.so"],
-    relative_install_path: "miniv-npu",
-    stem: "libggml",
-}
-cc_prebuilt_library_shared {
-    name: "libggml-cpu-npu-prebuilt",
-    defaults: ["miniv_npu_prebuilt_defaults"],
-    srcs: ["lib64/libggml-cpu.so"],
-    relative_install_path: "miniv-npu",
-    stem: "libggml-cpu",
-}
-cc_prebuilt_library_shared {
-    name: "libggml-htp-npu-prebuilt",
-    defaults: ["miniv_npu_prebuilt_defaults"],
-    srcs: ["lib64/libggml-htp.so"],
-    relative_install_path: "miniv-npu",
-    stem: "libggml-htp",
-}
-cc_prebuilt_library_shared {
-    name: "libhtp-ops-npu-prebuilt",
-    defaults: ["miniv_npu_prebuilt_defaults"],
-    srcs: ["lib64/libhtp_ops.so"],
-    relative_install_path: "miniv-npu",
-    stem: "libhtp_ops",
-}
-cc_prebuilt_library_shared {
-    name: "libllama-npu-prebuilt",
-    defaults: ["miniv_npu_prebuilt_defaults"],
-    srcs: ["lib64/libllama.so"],
-    relative_install_path: "miniv-npu",
-    stem: "libllama",
-}
-
-// ── 표준 경로용 (/vendor/lib64/) ──
-// 실기기 readelf -d로 확인한 실제 NEEDED 재귀 체인:
-//   libllama.so → libggml.so → libggml-htp.so → libggml-cpu.so → libggml-base.so
-// 이 닫힌 집합(5개)만 표준 경로에 중복 설치하면 ai_daemon 링크가 끝까지 해석됨.
-// libhtp_ops.so는 이 NEEDED 체인 어디에도 안 나타남(dlopen 전용 백엔드
-// 플러그인이라 링크 타임엔 등장 안 함) — 표준 경로에 넣을 필요 없음.
-// 동일 srcs(같은 바이트, 같은 SONAME)라 런타임 중복 로드/심볼 충돌 없음.
 cc_prebuilt_library_shared {
     name: "libggml-base-npu-prebuilt-linked",
     defaults: ["miniv_npu_prebuilt_defaults"],
-    srcs: ["lib64/libggml-base.so"],
+    srcs: ["b13043/lib/libggml-base.so"],
     stem: "libggml-base",
 }
+
 cc_prebuilt_library_shared {
     name: "libggml-cpu-npu-prebuilt-linked",
     defaults: ["miniv_npu_prebuilt_defaults"],
-    srcs: ["lib64/libggml-cpu.so"],
+    srcs: ["b13043/lib/libggml-cpu.so"],
     stem: "libggml-cpu",
+    shared_libs: ["libggml-base-npu-prebuilt-linked"],
 }
+
 cc_prebuilt_library_shared {
-    name: "libggml-htp-npu-prebuilt-linked",
+    name: "libggml-hexagon-npu-prebuilt-linked",
     defaults: ["miniv_npu_prebuilt_defaults"],
-    srcs: ["lib64/libggml-htp.so"],
-    stem: "libggml-htp",
+    srcs: ["b13043/lib/libggml-hexagon.so"],
+    stem: "libggml-hexagon",
+    shared_libs: ["libggml-base-npu-prebuilt-linked", "liblog"],
 }
+
+cc_prebuilt_library_shared {
+    name: "libggml-opencl-npu-prebuilt-linked",
+    defaults: ["miniv_npu_prebuilt_defaults"],
+    srcs: ["b13043/lib/libggml-opencl.so"],
+    stem: "libggml-opencl",
+    shared_libs: ["libggml-base-npu-prebuilt-linked", "libOpenCL"],
+}
+
+cc_prebuilt_library_shared {
+    name: "libggml-rpc-npu-prebuilt-linked",
+    defaults: ["miniv_npu_prebuilt_defaults"],
+    srcs: ["b13043/lib/libggml-rpc.so"],
+    stem: "libggml-rpc",
+    shared_libs: ["libggml-base-npu-prebuilt-linked"],
+}
+
 cc_prebuilt_library_shared {
     name: "libggml-npu-prebuilt-linked",
     defaults: ["miniv_npu_prebuilt_defaults"],
-    srcs: ["lib64/libggml.so"],
+    srcs: ["b13043/lib/libggml.so"],
     stem: "libggml",
+    export_include_dirs: ["b13043/include"],
+    shared_libs: [
+        "libggml-base-npu-prebuilt-linked",
+        "libggml-cpu-npu-prebuilt-linked",
+        "libggml-hexagon-npu-prebuilt-linked",
+        "libggml-opencl-npu-prebuilt-linked",
+        "libggml-rpc-npu-prebuilt-linked",
+    ],
 }
+
 cc_prebuilt_library_shared {
     name: "libllama-npu-prebuilt-linked",
     defaults: ["miniv_npu_prebuilt_defaults"],
-    srcs: ["lib64/libllama.so"],
+    srcs: ["b13043/lib/libllama.so"],
     stem: "libllama",
+    export_include_dirs: ["b13043/include"],
+    shared_libs: [
+        "libggml-base-npu-prebuilt-linked",
+        "libggml-cpu-npu-prebuilt-linked",
+        "libggml-hexagon-npu-prebuilt-linked",
+        "libggml-npu-prebuilt-linked",
+        "libggml-opencl-npu-prebuilt-linked",
+        "libggml-rpc-npu-prebuilt-linked",
+    ],
 }
 
-// Qualcomm HTP Operators prebuilt
 cc_prebuilt_library_shared {
-    name: "libhtp-ops-npu-prebuilt-linked",
+    name: "libggml-htp-v73-skel-miniv",
     defaults: ["miniv_npu_prebuilt_defaults"],
-    srcs: ["lib64/libhtp_ops.so"],
-    stem: "libhtp_ops",
-}
-
-// Q6DSP(Hexagon) ELF — 기존과 동일, 변경 없음
-cc_prebuilt_library_shared {
-    name: "libhtp-ops-skel-npu-prebuilt",
-    defaults: ["miniv_npu_prebuilt_defaults"],
-    srcs: ["dsp/libhtp_ops_skel.so"],
+    srcs: ["b13043/lib/libggml-htp-v73.so"],
+    stem: "libggml-htp-v73",
     relative_install_path: "rfsa/adsp",
-    stem: "libhtp_ops_skel",
+    // DSP ELF and its dependencies are checked by FastRPC on Hexagon.
+    check_elf_files: false,
+    system_shared_libs: [],
 }
