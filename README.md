@@ -1,5 +1,32 @@
 # MINI-V Vendor AI Daemon & CLI
 
+## 공식 Hexagon N=1 실험 빌드
+
+이 브랜치는 llama.cpp [b13043](https://github.com/ggml-org/llama.cpp/releases/tag/b13043)
+(`6606b17dd38199a6320ea788536ab14007ebe60c`)로 `ai_daemon`의 N=1 경로를 빌드합니다.
+VINTF HAL 인스턴스와 `vendor-miniv-ai-aidl-V1-ndk`를 기존대로 사용합니다.
+
+1. 릴리스에서 `llama-b13043-bin-android-arm64-snapdragon.tar.gz`를 받아 아래
+   명령으로 SHA-256을 확인하고 Soong용 헤더와 라이브러리를 준비합니다.
+
+   ```sh
+   bash prebuilts/npu/stage-b13043.sh /path/to/llama-b13043-bin-android-arm64-snapdragon.tar.gz
+   ```
+
+2. fuxi의 Android 소스 트리에서 이 브랜치를 `vendor/mini-v/ai`로 사용하고
+   `m ai_daemon ai_daemon_cli`를 실행합니다. `libOpenCL`은 SM8550 벤더
+   블롭 모듈을 사용합니다.
+3. 기기의 `/data/vendor/miniv_ai/models/qwen2.5-1.5b-instruct-iq4nl-q8.gguf`에
+   표준 GGUF를 프로비저닝합니다. `system` 서비스가 읽을 수 있도록 소유자와
+   `miniv_ai_data_file` 라벨을 확인합니다. 모델 준비 후 `miniv_ai`를 재시작합니다.
+4. 기존 HAL의 `isReady`, `createSession`, `inferStream`, `destroySession`으로
+   단발 스트리밍, 동일 세션 2턴, 세션 전환 후 복원을 확인합니다.
+
+이 실험 빌드의 `AUTO`와 `SINGLE`은 `HTP0:0`에서 N=1 스트리밍을 사용합니다.
+정밀도는 `GGML_HEXAGON_MM_SELECT=2`, `GGML_HEXAGON_OPLOWER=0`으로 고정됩니다.
+
+아래는 기존 커스텀 백엔드와 N=2 경로의 참고 문서입니다.
+
 Android 기기(Qualcomm Snapdragon 8 Gen 2 / SM8550)의 Hexagon v73 HTP NPU를 활용하여 Vendor 레벨에서 온디바이스 LLM을 구동하고, Best-of-N (N=2) 병렬 생성 파이프라인 및 지연 스트리밍을 제공하는 핵심 서비스 모듈입니다.
 
 본 프로젝트의 NPU 가속 백엔드 및 라이브러리는 **Scaling LLM** 연구 소스 및 아래 업스트림 오픈소스를 기반으로 빌드되어 동작합니다:

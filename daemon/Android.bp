@@ -2,21 +2,14 @@ cc_library_shared {
     name: "libnpu-engine-miniv",
     defaults: ["miniv_ai_defaults"],
     vendor: true,
+    compile_multilib: "64",
     srcs: [
         "src/npu_llm_engine.cpp",
-        "src/rule_evaluator.cpp",
     ],
     local_include_dirs: ["include"],
-    include_dirs: ["vendor/mini-v/ai/prebuilts/npu/include"],
     shared_libs: [
-        "libbase",
-        "liblog",
-        "libcutils",
         "libllama-npu-prebuilt-linked",
         "libggml-npu-prebuilt-linked",
-        "libggml-base-npu-prebuilt-linked",
-        "libggml-htp-npu-prebuilt-linked",
-        "libggml-cpu-npu-prebuilt-linked",
     ],
     export_include_dirs: ["include"],
 }
@@ -24,6 +17,7 @@ cc_library_shared {
 cc_binary {
     name: "ai_daemon",
     defaults: ["miniv_ai_defaults"],
+    compile_multilib: "64",
     srcs: [
         "main.cpp",
         // CPU Engines
@@ -33,28 +27,14 @@ cc_binary {
     ],
     local_include_dirs: ["include"],
     static_libs: [
-        "libllama-miniv",
         "vendor-miniv-ai-aidl-V1-ndk",
     ],
     shared_libs: [
         "libbinder_ndk",
-        "libllama-npu-prebuilt-linked",
         "libnpu-engine-miniv",
     ],
-    ldflags: ["-Wl,--exclude-libs,ALL"],
     required: [
-        "libggml-base-npu-prebuilt",
-        "libggml-npu-prebuilt",
-        "libggml-cpu-npu-prebuilt",
-        "libggml-htp-npu-prebuilt",
-        "libllama-npu-prebuilt",
-        "libhtp-ops-npu-prebuilt",
-        "libhtp-ops-npu-prebuilt-linked",
-        "libhtp-ops-skel-npu-prebuilt",
-        "libggml-base-npu-prebuilt-linked",
-        "libggml-cpu-npu-prebuilt-linked",
-        "libggml-htp-npu-prebuilt-linked",
-        "libggml-npu-prebuilt-linked",
+        "libggml-htp-v73-skel-miniv",
     ],
     init_rc: ["etc/init.mini-v-ai.rc"],
 }

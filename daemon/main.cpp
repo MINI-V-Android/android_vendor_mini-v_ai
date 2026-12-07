@@ -27,6 +27,10 @@ namespace {
 
 constexpr const char *kSocketName = "miniv_ai";
 constexpr int kBacklog = 4;
+constexpr const char *kDspLibDir = "/vendor/lib64/rfsa/adsp";
+constexpr const char *kModelDir = "/data/vendor/miniv_ai/models";
+constexpr const char *kModelPath =
+    "/data/vendor/miniv_ai/models/qwen2.5-1.5b-instruct-iq4nl-q8.gguf";
 
 std::atomic<bool> g_running{true};
 // miniv::ai::LLMEngine gEngine;
@@ -118,10 +122,13 @@ void HandleClient(int clientFd) {
       char modelPath[512] = {0};
       char backendDir[512] = {0};
       int nCtx = 0, nThreads = 0;
-      sscanf(cmd.c_str() + 9, "%511s %511s %d %d", modelPath, backendDir,
-             &nCtx, &nThreads);
-
-      bool ok = gNpuEngine.load(modelPath, backendDir, nCtx, nThreads);
+      const int parsed = sscanf(cmd.c_str() + 9, "%511s %511s %d %d",
+                                modelPath, backendDir, &nCtx, &nThreads);
+      // Keep accepting the old host-library directory in the debug CLI.
+      const bool knownDir = strcmp(backendDir, kDspLibDir) == 0 ||
+                            strcmp(backendDir, "/vendor/lib64/miniv-npu") == 0;
+      const bool ok = parsed == 4 && knownDir &&
+                      gNpuEngine.load(modelPath, kDspLibDir, nCtx, nThreads);
       fprintf(wf, ok ? "OK\n" : "ERROR NPU_LOAD_FAILED\n");
       fflush(wf);
 
@@ -129,16 +136,13 @@ void HandleClient(int clientFd) {
       char modeStr[32] = {0};
       sscanf(cmd.c_str() + 16, "%31s", modeStr);
       if (strcasecmp(modeStr, "single") == 0) {
-        gNpuEngine.setGlobalDecodeMode(miniv::ai::DecodeMode::SINGLE);
         fprintf(wf, "OK (mode set to SINGLE)\n");
       } else if (strcasecmp(modeStr, "multi") == 0) {
-        gNpuEngine.setGlobalDecodeMode(miniv::ai::DecodeMode::MULTI);
-        fprintf(wf, "OK (mode set to MULTI)\n");
+        fprintf(wf, "ERROR MULTI_UNAVAILABLE (official Hexagon N=1 build)\n");
       } else if (strcasecmp(modeStr, "auto") == 0) {
-        gNpuEngine.setGlobalDecodeMode(miniv::ai::DecodeMode::AUTO);
-        fprintf(wf, "OK (mode set to AUTO/PROP)\n");
+        fprintf(wf, "OK (AUTO uses SINGLE)\n");
       } else {
-        fprintf(wf, "ERROR INVALID_MODE (use single|multi|auto)\n");
+        fprintf(wf, "ERROR INVALID_MODE (use single|auto)\n");
       }
       fflush(wf);
 
@@ -199,10 +203,10 @@ int main(int argc, char **argv) {
 
   mkdir("/data/vendor/miniv_ai", 0700);
   mkdir("/data/vendor/miniv_ai/sessions", 0700);
+  mkdir(kModelDir, 0700);
 
 
-  if (!gNpuEngine.load("/data/local/tmp/llama.cpp/qwen2.5-1.5b.iq4_nl+q8_0-hmx.gguf",
-                        "/vendor/lib64/miniv-npu", /*nCtx=*/2048, /*nThreads=*/4)) {
+  if (!gNpuEngine.load(kModelPath, kDspLibDir, /*nCtx=*/2048, /*nThreads=*/4)) {
     LOG(ERROR) << "NPU model load failed — HAL will report isReady()=false";
   }
   // LOG(INFO) << "NPU auto-load disabled for diagnosis — use UDS npu_load manually";
