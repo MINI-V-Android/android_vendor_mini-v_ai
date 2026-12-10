@@ -31,7 +31,6 @@ members=(
     lib/libggml-base.so
     lib/libggml-cpu.so
     lib/libggml-hexagon.so
-    lib/libggml-opencl.so
     lib/libggml-rpc.so
     lib/libggml-htp-v73.so
 )

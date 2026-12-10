@@ -14,8 +14,10 @@ VINTF HAL 인스턴스와 `vendor-miniv-ai-aidl-V1-ndk`를 기존대로 사용�
    ```
 
 2. fuxi의 Android 소스 트리에서 이 브랜치를 `vendor/mini-v/ai`로 사용하고
-   `m ai_daemon ai_daemon_cli`를 실행합니다. `libOpenCL`은 SM8550 벤더
-   블롭 모듈을 사용합니다.
+   `m ai_daemon ai_daemon_cli`를 실행합니다. OpenCL 백엔드는
+   `prebuilts/npu/b13043-fuxi/libggml-opencl.so`를 사용합니다. llama.cpp
+   b13043의 `ggml-opencl` 타깃을 NDK r28b와 OpenCL-Headers v2025.07.22로
+   빌드해 [SM8550 벤더 `libOpenCL.so`](https://github.com/MINI-V-Android/proprietary_vendor_xiaomi_sm8550-common/blob/cac7c1f8743e9ed48de1e8e31aec1be101a0414a/proprietary/vendor/lib64/libOpenCL.so)에 링크한 파일입니다.
 3. 기기의 `/data/vendor/miniv_ai/models/qwen2.5-1.5b-instruct-iq4nl-q8.gguf`에
    표준 GGUF를 프로비저닝합니다. `system` 서비스가 읽을 수 있도록 소유자와
    `miniv_ai_data_file` 라벨을 확인합니다. 모델 준비 후 `miniv_ai`를 재시작합니다.

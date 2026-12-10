@@ -41,7 +41,7 @@ cc_prebuilt_library_shared {
 cc_prebuilt_library_shared {
     name: "libggml-opencl-npu-prebuilt-linked",
     defaults: ["miniv_npu_prebuilt_defaults"],
-    srcs: ["b13043/lib/libggml-opencl.so"],
+    srcs: ["b13043-fuxi/libggml-opencl.so"],
     stem: "libggml-opencl",
     shared_libs: ["libggml-base-npu-prebuilt-linked", "libOpenCL"],
 }
