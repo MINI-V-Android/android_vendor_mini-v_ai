@@ -1,12 +1,15 @@
 #include "npu_llm_engine.h"
 
 #include <algorithm>
+#include <cerrno>
+#include <chrono>
 #include <climits>
 #include <cstdlib>
 #include <memory>
 #include <span>
 
 #include <android/log.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 #include "ggml-backend.h"
@@ -14,6 +17,7 @@
 
 #define LOG_TAG "NpuLLMEngine"
 #define LOGI(...) __android_log_print(ANDROID_LOG_INFO, LOG_TAG, __VA_ARGS__)
+#define LOGW(...) __android_log_print(ANDROID_LOG_WARN, LOG_TAG, __VA_ARGS__)
 #define LOGE(...) __android_log_print(ANDROID_LOG_ERROR, LOG_TAG, __VA_ARGS__)
 
 namespace miniv::ai {
@@ -22,8 +26,25 @@ namespace {
 constexpr char kHexagonDevice[] = "HTP0:0";
 constexpr uint32_t kBatchSize = 128;
 constexpr llama_seq_id kSequence = 0;
+constexpr size_t kMaxSwapFileBytes = 64 * 1024 * 1024;
+constexpr size_t kSwapFileHeaderBytes = 3 * sizeof(uint32_t);
 
 using Batch = std::unique_ptr<llama_batch_ext, decltype(&llama_batch_ext_free)>;
+using Clock = std::chrono::steady_clock;
+
+std::string swapPath(size_t slot) {
+  return "/data/vendor/miniv_ai/sessions/npu-kv-" + std::to_string(slot) + ".bin";
+}
+
+bool swapFileHasSize(const std::string &path, size_t bytes) {
+  struct stat file;
+  return lstat(path.c_str(), &file) == 0 && S_ISREG(file.st_mode) &&
+         file.st_size == static_cast<off_t>(bytes);
+}
+
+long long elapsedUs(Clock::time_point start) {
+  return std::chrono::duration_cast<std::chrono::microseconds>(Clock::now() - start).count();
+}
 
 std::vector<llama_token> tokenize(const llama_vocab *vocab, const std::string &text,
                                   bool addSpecial) {
@@ -82,7 +103,10 @@ bool decode(llama_context *ctx, llama_batch_ext *batch, std::span<const llama_to
 }  // namespace
 
 NpuLLMEngine::~NpuLLMEngine() {
-  if (mCtx) llama_free(mCtx);
+  if (mCtx) {
+    clearSwapSlots();
+    llama_free(mCtx);
+  }
   if (mModel) llama_model_free(mModel);
   if (!mDspLibDir.empty()) llama_backend_free();
 }
@@ -160,6 +184,7 @@ bool NpuLLMEngine::load(const std::string &modelPath, const std::string &dspLibD
   mModel = model.release();
   mModelPath = modelPath;
   mSessions.clear();
+  clearSwapSlots();
   resetCache();
   mReady.store(true);
   LOGI("Ready: model=%s device=%s seq=1 mm_select=2 oplower=0", modelPath.c_str(),
@@ -197,11 +222,16 @@ bool NpuLLMEngine::infer(int sessionId, const std::string &prompt, int maxTokens
   llama_sampler_chain_add(sampler.get(), llama_sampler_init_dist(LLAMA_DEFAULT_SEED));
 
   if (sessionless || sessionId != mActiveSessionId) {
+    saveActiveCache(sessionId);
     resetCache();
-    // Store token IDs so cold replay preserves the original token boundaries.
-    if (historySize > 0 && !decode(mCtx, batch.get(), previous->second, 0, false)) {
-      resetCache();
-      return false;
+    if (historySize > 0 && !restoreCache(sessionId, previous->second)) {
+      const auto start = Clock::now();
+      if (!decode(mCtx, batch.get(), previous->second, 0, false)) {
+        resetCache();
+        return false;
+      }
+      LOGI("KV replay: session=%d tokens=%zu elapsed_us=%lld", sessionId, historySize,
+           elapsedUs(start));
     }
   }
 
@@ -239,6 +269,94 @@ bool NpuLLMEngine::infer(int sessionId, const std::string &prompt, int maxTokens
   return true;
 }
 
+void NpuLLMEngine::saveActiveCache(int incomingSessionId) {
+  const auto active = mSessions.find(mActiveSessionId);
+  if (active == mSessions.end() || active->second.empty()) return;
+
+  const auto start = Clock::now();
+  const auto &history = active->second;
+  const size_t stateBytes = llama_state_seq_get_size(mCtx, kSequence);
+  // The file API also writes its magic, version, token count, and token IDs.
+  const size_t fileOverhead = kSwapFileHeaderBytes + history.size() * sizeof(llama_token);
+  if (stateBytes == 0 || fileOverhead > kMaxSwapFileBytes ||
+      stateBytes > kMaxSwapFileBytes - fileOverhead) {
+    LOGW("KV save skipped: session=%d state_bytes=%zu", mActiveSessionId, stateBytes);
+    return;
+  }
+
+  size_t slot = mNextSwapSlot;
+  for (size_t i = 0; i < mSwapSlots.size(); ++i) {
+    if (mSwapSlots[i].sessionId < 0) {
+      slot = i;
+      break;
+    }
+  }
+  // Keep the requested snapshot available while making room for the outgoing one.
+  if (incomingSessionId >= 0 && mSwapSlots[slot].sessionId == incomingSessionId) {
+    slot = (slot + 1) % mSwapSlots.size();
+  }
+  if (!clearSwapSlot(slot)) return;
+
+  const auto path = swapPath(slot);
+  const size_t savedBytes = llama_state_seq_save_file(
+      mCtx, path.c_str(), kSequence, history.data(), history.size());
+  if (savedBytes == 0 || savedBytes > kMaxSwapFileBytes || !swapFileHasSize(path, savedBytes)) {
+    LOGW("KV save failed: session=%d", mActiveSessionId);
+    clearSwapSlot(slot);
+    return;
+  }
+
+  mSwapSlots[slot] = {mActiveSessionId, savedBytes};
+  mNextSwapSlot = (slot + 1) % mSwapSlots.size();
+  LOGI("KV saved: session=%d tokens=%zu bytes=%zu elapsed_us=%lld", mActiveSessionId,
+       history.size(), savedBytes, elapsedUs(start));
+}
+
+bool NpuLLMEngine::restoreCache(int sessionId, const std::vector<int32_t> &history) {
+  const auto slot = std::ranges::find(mSwapSlots, sessionId, &SwapSlot::sessionId);
+  if (slot == mSwapSlots.end()) return false;
+
+  const auto start = Clock::now();
+  const auto index = static_cast<size_t>(slot - mSwapSlots.begin());
+  const auto path = swapPath(index);
+  const size_t expectedBytes = slot->bytes;
+  size_t restoredBytes = 0;
+  size_t restoredCount = 0;
+  std::vector<llama_token> restoredTokens(history.size());
+  if (swapFileHasSize(path, expectedBytes)) {
+    restoredBytes = llama_state_seq_load_file(mCtx, path.c_str(), kSequence,
+                                              restoredTokens.data(), restoredTokens.size(),
+                                              &restoredCount);
+  }
+  clearSwapSlot(index);
+
+  const auto memory = llama_get_memory(mCtx);
+  if (restoredBytes != expectedBytes || restoredCount != history.size() ||
+      restoredTokens != history || llama_memory_seq_pos_min(memory, kSequence) != 0 ||
+      llama_memory_seq_pos_max(memory, kSequence) != static_cast<llama_pos>(history.size() - 1)) {
+    LOGW("KV restore failed: session=%d; replaying token history", sessionId);
+    resetCache();
+    return false;
+  }
+
+  LOGI("KV restored: session=%d tokens=%zu bytes=%zu elapsed_us=%lld", sessionId,
+       restoredCount, restoredBytes, elapsedUs(start));
+  return true;
+}
+
+bool NpuLLMEngine::clearSwapSlot(size_t slot) {
+  mSwapSlots[slot] = {};
+  const auto path = swapPath(slot);
+  if (unlink(path.c_str()) == 0 || errno == ENOENT) return true;
+  LOGW("KV swap cleanup failed: slot=%zu errno=%d", slot, errno);
+  return false;
+}
+
+void NpuLLMEngine::clearSwapSlots() {
+  for (size_t slot = 0; slot < mSwapSlots.size(); ++slot) clearSwapSlot(slot);
+  mNextSwapSlot = 0;
+}
+
 void NpuLLMEngine::resetCache() {
   llama_memory_clear(llama_get_memory(mCtx), true);
   mActiveSessionId = -1;
@@ -248,6 +366,8 @@ void NpuLLMEngine::destroySession(int sessionId) {
   if (sessionId < 0) return;
   std::lock_guard lock(mMutex);
   if (sessionId == mActiveSessionId) resetCache();
+  const auto slot = std::ranges::find(mSwapSlots, sessionId, &SwapSlot::sessionId);
+  if (slot != mSwapSlots.end()) clearSwapSlot(static_cast<size_t>(slot - mSwapSlots.begin()));
   mSessions.erase(sessionId);
 }
 

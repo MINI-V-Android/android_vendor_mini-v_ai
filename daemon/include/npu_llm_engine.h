@@ -1,5 +1,7 @@
 #pragma once
+#include <array>
 #include <atomic>
+#include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <mutex>
@@ -37,6 +39,15 @@ public:
   std::string getModelInfo() const;
 
 private:
+  struct SwapSlot {
+    int sessionId = -1;
+    size_t bytes = 0;
+  };
+
+  void saveActiveCache(int incomingSessionId);
+  bool restoreCache(int sessionId, const std::vector<int32_t> &history);
+  bool clearSwapSlot(size_t slot);
+  void clearSwapSlots();
   void resetCache();
 
   mutable std::mutex mMutex;
@@ -47,6 +58,8 @@ private:
   std::string mDspLibDir;
 
   std::unordered_map<int, std::vector<int32_t>> mSessions;
+  std::array<SwapSlot, 2> mSwapSlots{};
+  size_t mNextSwapSlot = 0;
   int mActiveSessionId = -1;
 };
 
