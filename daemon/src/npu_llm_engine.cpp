@@ -14,11 +14,12 @@
 
 #include "ggml-backend.h"
 #include "llama.h"
+#include "miniv_log.h"
 
 #define LOG_TAG "NpuLLMEngine"
-#define LOGI(...) __android_log_print(ANDROID_LOG_INFO, LOG_TAG, __VA_ARGS__)
-#define LOGW(...) __android_log_print(ANDROID_LOG_WARN, LOG_TAG, __VA_ARGS__)
-#define LOGE(...) __android_log_print(ANDROID_LOG_ERROR, LOG_TAG, __VA_ARGS__)
+#define LOGI(...) miniv::ai::MinivLog(ANDROID_LOG_INFO, LOG_TAG, __VA_ARGS__)
+#define LOGW(...) miniv::ai::MinivLog(ANDROID_LOG_WARN, LOG_TAG, __VA_ARGS__)
+#define LOGE(...) miniv::ai::MinivLog(ANDROID_LOG_ERROR, LOG_TAG, __VA_ARGS__)
 
 namespace miniv::ai {
 namespace {
@@ -194,7 +195,9 @@ bool NpuLLMEngine::load(const std::string &modelPath, const std::string &dspLibD
 
 bool NpuLLMEngine::infer(int sessionId, const std::string &prompt, int maxTokens,
                          TokenCallback onToken, DecodeMode mode) {
+  const auto requestStart = Clock::now();
   std::lock_guard lock(mMutex);
+  InferenceLogScope requestLog;
   if (!mCtx || prompt.empty() || maxTokens <= 0) return false;
   if (mode == DecodeMode::MULTI) {
     LOGE("Multi-sequence requests are unavailable in the N=1 build");
@@ -211,6 +214,8 @@ bool NpuLLMEngine::infer(int sessionId, const std::string &prompt, int maxTokens
     LOGE("Prompt cannot fit in the remaining context for session %d", sessionId);
     return false;
   }
+  LOGI("Inference started: session=%d prompt_tokens=%zu history_tokens=%zu", sessionId,
+       promptTokens.size(), historySize);
 
   Batch batch(llama_batch_ext_init(mCtx), llama_batch_ext_free);
   std::unique_ptr<llama_sampler, decltype(&llama_sampler_free)> sampler(
@@ -244,12 +249,16 @@ bool NpuLLMEngine::infer(int sessionId, const std::string &prompt, int maxTokens
   const size_t limit = std::min(static_cast<size_t>(maxTokens), capacity - promptEnd);
   std::vector<llama_token> generated;
   generated.reserve(limit);
+  long long firstTokenUs = -1;
   for (size_t step = 0; step < limit; ++step) {
     const llama_token id = llama_sampler_sample(sampler.get(), mCtx, -1);
     if (llama_vocab_is_eog(vocab, id)) break;
 
     const auto piece = tokenToPiece(vocab, id);
-    if (onToken && !piece.empty()) onToken(piece);
+    if (!piece.empty()) {
+      if (firstTokenUs < 0) firstTokenUs = elapsedUs(requestStart);
+      if (onToken) onToken(piece);
+    }
     if (!decode(mCtx, batch.get(), {&id, 1}, static_cast<llama_pos>(promptEnd + step),
                 step + 1 < limit)) {
       resetCache();
@@ -266,6 +275,8 @@ bool NpuLLMEngine::infer(int sessionId, const std::string &prompt, int maxTokens
     history.insert(history.end(), generated.begin(), generated.end());
     mActiveSessionId = sessionId;
   }
+  LOGI("Inference completed: session=%d output_tokens=%zu first_token_us=%lld elapsed_us=%lld",
+       sessionId, generated.size(), firstTokenUs, elapsedUs(requestStart));
   return true;
 }
 

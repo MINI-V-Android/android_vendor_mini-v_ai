@@ -15,6 +15,7 @@
 
 #include "base64_util.h"
 // #include "llm_engine.h"
+#include "miniv_log.h"
 #include "npu_llm_engine.h"
 #include "hal_service.h"
 
@@ -204,7 +205,7 @@ int main(int argc, char **argv) {
   mkdir("/data/vendor/miniv_ai", 0700);
   mkdir("/data/vendor/miniv_ai/sessions", 0700);
   mkdir(kModelDir, 0700);
-
+  miniv::ai::InitMinivLog();
 
   if (!gNpuEngine.load(kModelPath, kDspLibDir, /*nCtx=*/2048, /*nThreads=*/4)) {
     LOG(ERROR) << "NPU model load failed — HAL will report isReady()=false";
