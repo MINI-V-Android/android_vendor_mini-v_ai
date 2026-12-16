@@ -25,6 +25,9 @@ cc_binary {
         // "src/llm_engine.cpp",
         // "src/session_manager.cpp",
         "src/hal_service.cpp",
+        "src/hal_vision.cpp",
+        "src/inference_manager.cpp",
+        "src/vlm_engine.cpp",
         "src/eyeson_detector.cpp",
         "src/eyeson_hal_service.cpp",
     ],
@@ -32,13 +35,17 @@ cc_binary {
     local_include_dirs: ["include"],
     header_libs: ["miniv-eyeson-ort-headers"],
     static_libs: [
-        "vendor-miniv-ai-aidl-V1-ndk",
+        "vendor-miniv-ai-aidl-V2-ndk",
         "vendor-miniv-eyeson-aidl-V1-ndk",
     ],
     shared_libs: [
         "libbinder_ndk",
         "libdl",
         "libnpu-engine-miniv",
+        "libmtmd-npu-prebuilt-linked",
+        "libllama-npu-prebuilt-linked",
+        "libggml-npu-prebuilt-linked",
+        "libggml-base-npu-prebuilt-linked",
     ],
     required: [
         "libggml-htp-v73-skel-miniv",

@@ -4,6 +4,8 @@ aidl_interface {
     srcs: [
         "vendor/miniv/ai/IMiniVAiHal.aidl",
         "vendor/miniv/ai/IMiniVAiStreamCallback.aidl",
+        "vendor/miniv/ai/IMiniVVlmCallback.aidl",
+        "vendor/miniv/ai/MiniVImage.aidl",
     ],
     stability: "vintf",
     backend: {
@@ -22,6 +24,7 @@ aidl_interface {
             version: "1",
             imports: [],
         },
+        { version: "2", imports: [] },
     ],
     frozen: true,
 

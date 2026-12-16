@@ -95,3 +95,20 @@ cc_prebuilt_library_shared {
     check_elf_files: false,
     system_shared_libs: [],
 }
+
+cc_prebuilt_library_shared {
+    name: "libmtmd-npu-prebuilt-linked",
+    defaults: ["miniv_npu_prebuilt_defaults"],
+    srcs: ["b13043-mtmd/libmtmd.so"],
+    stem: "libmtmd",
+    export_system_include_dirs: ["b13043-mtmd/include"],
+    shared_libs: [
+        "libllama-npu-prebuilt-linked",
+        "libggml-base-npu-prebuilt-linked",
+        "libggml-cpu-npu-prebuilt-linked",
+        "libggml-hexagon-npu-prebuilt-linked",
+        "libggml-npu-prebuilt-linked",
+        "libggml-opencl-npu-prebuilt-linked",
+        "libggml-rpc-npu-prebuilt-linked",
+    ],
+}

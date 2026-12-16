@@ -25,8 +25,12 @@ interface IMiniVAiHal {
   int inferStream(int sessionId, String prompt, int maxTokens, vendor.miniv.ai.IMiniVAiStreamCallback callback);
   void cancel(int sessionId);
   String getModelInfo();
+  int inferMultimodalStream(String requestId, String prompt, int maxTokens, in vendor.miniv.ai.MiniVImage[] evidence, vendor.miniv.ai.IMiniVVlmCallback callback);
+  void cancelMultimodal(String requestId);
   const int CREATE_SESSION_ERR_ENGINE_NOT_READY = (-401) /* -401 */;
   const int CREATE_SESSION_ERR_ALREADY_EXISTS = (-402) /* -402 */;
   const int DESTROY_SESSION_ERR_NOT_FOUND = (-403) /* -403 */;
   const int INFER_ERR_ENGINE_NOT_READY = (-404) /* -404 */;
+  const int VLM_BUSY = (-405) /* -405 */;
+  const int VLM_INVALID = (-406) /* -406 */;
 }

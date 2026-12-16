@@ -36,7 +36,7 @@ constexpr const char *kModelPath =
 
 std::atomic<bool> g_running{true};
 // miniv::ai::LLMEngine gEngine;
-miniv::ai::NpuLLMEngine gNpuEngine;
+miniv::ai::InferenceManager gInferenceManager;
 
 void SignalHandler(int signum) {
   LOG(INFO) << "received signal " << signum << ", shutting down";
@@ -130,7 +130,7 @@ void HandleClient(int clientFd) {
       const bool knownDir = strcmp(backendDir, kDspLibDir) == 0 ||
                             strcmp(backendDir, "/vendor/lib64/miniv-npu") == 0;
       const bool ok = parsed == 4 && knownDir &&
-                      gNpuEngine.load(modelPath, kDspLibDir, nCtx, nThreads);
+                      gInferenceManager.text().load(modelPath, kDspLibDir, nCtx, nThreads);
       fprintf(wf, ok ? "OK\n" : "ERROR NPU_LOAD_FAILED\n");
       fflush(wf);
 
@@ -173,13 +173,13 @@ void HandleClient(int clientFd) {
       if (!prompt.empty() && prompt.back() == '\n')
         prompt.pop_back();
 
-      if (!gNpuEngine.isReady()) {
+      if (!gInferenceManager.text().isReady()) {
         fprintf(wf, "ERROR NPU_NOT_READY\n");
         fflush(wf);
         continue;
       }
 
-      bool ok = gNpuEngine.infer(
+      bool ok = gInferenceManager.text().infer(
           /*sessionId=*/-1, prompt, maxTokens, [wf](const std::string &tok) {
             fprintf(wf, "TOKEN %s\n", base64Encode(tok).c_str());
             fflush(wf);
@@ -208,7 +208,7 @@ int main(int argc, char **argv) {
   mkdir(kModelDir, 0700);
   miniv::ai::InitMinivLog();
 
-  if (!gNpuEngine.load(kModelPath, kDspLibDir, /*nCtx=*/2048, /*nThreads=*/4)) {
+  if (!gInferenceManager.text().load(kModelPath, kDspLibDir, /*nCtx=*/2048, /*nThreads=*/4)) {
     LOG(ERROR) << "NPU model load failed — HAL will report isReady()=false";
   }
   // LOG(INFO) << "NPU auto-load disabled for diagnosis — use UDS npu_load manually";
@@ -224,7 +224,7 @@ int main(int argc, char **argv) {
   ABinderProcess_setThreadPoolMaxThreadCount(4);
 
   auto halService =
-      ndk::SharedRefBase::make<miniv::ai::MiniVAiHalService>(&gNpuEngine);
+      ndk::SharedRefBase::make<miniv::ai::MiniVAiHalService>(&gInferenceManager);
   const std::string halInstance =
       std::string(miniv::ai::MiniVAiHalService::descriptor) + "/default";
 
@@ -237,7 +237,7 @@ int main(int argc, char **argv) {
     LOG(INFO) << "HAL registered: " << halInstance;
   }
 
-  auto eyesOnHal = ndk::SharedRefBase::make<miniv::ai::EyesOnHalService>();
+  auto eyesOnHal = ndk::SharedRefBase::make<miniv::ai::EyesOnHalService>(&gInferenceManager);
   const std::string eyesOnInstance =
       std::string(miniv::ai::EyesOnHalService::descriptor) + "/default";
   const binder_status_t eyesOnStatus =

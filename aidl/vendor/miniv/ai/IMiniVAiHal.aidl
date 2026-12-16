@@ -1,6 +1,8 @@
 package vendor.miniv.ai;
 
 import vendor.miniv.ai.IMiniVAiStreamCallback;
+import vendor.miniv.ai.IMiniVVlmCallback;
+import vendor.miniv.ai.MiniVImage;
 
 /**
  * 벤더 HAL 동기 반환값 에러코드 (-40x).
@@ -35,4 +37,11 @@ interface IMiniVAiHal {
 
     void cancel(int sessionId);
     String getModelInfo();
+
+    const int VLM_BUSY = -405;
+    const int VLM_INVALID = -406;
+
+    int inferMultimodalStream(String requestId, String prompt, int maxTokens,
+            in MiniVImage[] evidence, IMiniVVlmCallback callback);
+    void cancelMultimodal(String requestId);
 }

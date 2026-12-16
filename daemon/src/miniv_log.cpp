@@ -27,6 +27,7 @@ namespace miniv::ai {
 namespace {
 
 constexpr char kLogDir[] = "/data/vendor/miniv_ai/logs";
+constexpr char kCnnTraceFlag[] = "/data/vendor/miniv_ai/cnn-trace";
 constexpr char kProfileFlag[] = "/data/vendor/miniv_ai/hexagon-profile";
 constexpr char kLogTag[] = "MiniVLog";
 constexpr size_t kMaxDailyBytes = 16 * 1024 * 1024;
@@ -38,6 +39,8 @@ std::atomic<uint64_t> gActiveRequest{0};
 ggml_log_callback gPreviousLogger = nullptr;
 void *gPreviousLogData = nullptr;
 bool gProfileEnabled = false;
+bool gCnnTraceEnabled = false;
+thread_local const char* gVlmRequest = nullptr;
 
 bool isDailyLog(std::string_view name) {
   if (name.size() != kDateLength + 4 || !name.ends_with(".log")) return false;
@@ -75,7 +78,7 @@ public:
     closeFile();
   }
 
-  void write(const char *tag, std::string_view message, bool profile = false) {
+  void write(const char *tag, std::string_view message, bool profile = false, bool independent = false) {
     std::lock_guard lock(mMutex);
     if (!mStarted || mStopping) return;
     const auto now = std::time(nullptr);
@@ -90,7 +93,7 @@ public:
     char line[2304];
     const int length = std::snprintf(
         line, sizeof(line), "%s [req=%llu] %s: %.*s\n", mTimestamp.data(),
-        static_cast<unsigned long long>(gActiveRequest.load(std::memory_order_relaxed)),
+        static_cast<unsigned long long>(independent ? 0 : gActiveRequest.load(std::memory_order_relaxed)),
         tag, static_cast<int>(std::min(message.size(), size_t{2048})), message.data());
     if (length <= 0 || static_cast<size_t>(length) >= sizeof(line) ||
         static_cast<size_t>(length) > limit - mBytes) return;
@@ -178,9 +181,15 @@ DailyLog gDailyLog;
 void llamaLog(ggml_log_level level, const char *text, void *) {
   const std::string_view message(text);
   if (message.starts_with("ggml-hex: ") && message.find(" profile-op ") != message.npos) {
-    if (gProfileEnabled) gDailyLog.write("HexagonProfile", message, true);
+    if (gProfileEnabled && gVlmRequest) {
+      const std::string line = std::string("query=") + gVlmRequest + " " + std::string(message);
+      gDailyLog.write("HexagonProfile", line, true, true);
+    } else if (gProfileEnabled) {
+      gDailyLog.write("HexagonProfile", message, true);
+    }
     return;
   }
+  if (gVlmRequest) return;
   if (level == GGML_LOG_LEVEL_WARN || level == GGML_LOG_LEVEL_ERROR) {
     gDailyLog.write(level == GGML_LOG_LEVEL_ERROR ? "llama.cpp E" : "llama.cpp W", message);
   }
@@ -192,6 +201,7 @@ void llamaLog(ggml_log_level level, const char *text, void *) {
 void InitMinivLog() {
   struct stat flag;
   gProfileEnabled = lstat(kProfileFlag, &flag) == 0 && S_ISREG(flag.st_mode);
+  gCnnTraceEnabled = lstat(kCnnTraceFlag, &flag) == 0 && S_ISREG(flag.st_mode);
   const bool configured = setenv("GGML_HEXAGON_PROFILE", gProfileEnabled ? "1" : "0", 1) == 0;
   if (!configured) gProfileEnabled = false;
   if (!gDailyLog.start()) {
@@ -202,8 +212,8 @@ void InitMinivLog() {
   }
   llama_log_get(&gPreviousLogger, &gPreviousLogData);
   llama_log_set(llamaLog, nullptr);
-  MinivLog(ANDROID_LOG_INFO, kLogTag, "Daemon logging started; Hexagon profiling=%s",
-           gProfileEnabled ? "on" : "off");
+  MinivLog(ANDROID_LOG_INFO, kLogTag, "Daemon logging started; Hexagon profiling=%s CNN trace=%s",
+           gProfileEnabled ? "on" : "off", gCnnTraceEnabled ? "on" : "sampled");
 }
 
 void MinivLog(int priority, const char *tag, const char *format, ...) {
@@ -216,6 +226,22 @@ void MinivLog(int priority, const char *tag, const char *format, ...) {
   __android_log_print(priority, tag, "%s", message);
   gDailyLog.write(tag, message);
 }
+
+void MinivWorkloadLog(int priority, const char* tag, bool detail, const char* format, ...) {
+  char message[2049];
+  std::va_list args;
+  va_start(args, format);
+  const int length = std::vsnprintf(message, sizeof(message), format, args);
+  va_end(args);
+  if (length < 0) return;
+  if (!detail) __android_log_print(priority, tag, "%s", message);
+  gDailyLog.write(tag, message, detail, true);
+}
+
+bool CnnTraceEnabled() { return gCnnTraceEnabled; }
+
+VlmBackendLogScope::VlmBackendLogScope(const char* requestId) { gVlmRequest = requestId; }
+VlmBackendLogScope::~VlmBackendLogScope() { gVlmRequest = nullptr; }
 
 InferenceLogScope::InferenceLogScope() {
   gActiveRequest.store(gNextRequest.fetch_add(1, std::memory_order_relaxed) + 1,
