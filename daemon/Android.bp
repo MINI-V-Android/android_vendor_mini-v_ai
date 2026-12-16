@@ -25,13 +25,19 @@ cc_binary {
         // "src/llm_engine.cpp",
         // "src/session_manager.cpp",
         "src/hal_service.cpp",
+        "src/eyeson_detector.cpp",
+        "src/eyeson_hal_service.cpp",
     ],
+    cppflags: ["-fexceptions"],
     local_include_dirs: ["include"],
+    header_libs: ["miniv-eyeson-ort-headers"],
     static_libs: [
         "vendor-miniv-ai-aidl-V1-ndk",
+        "vendor-miniv-eyeson-aidl-V1-ndk",
     ],
     shared_libs: [
         "libbinder_ndk",
+        "libdl",
         "libnpu-engine-miniv",
     ],
     required: [

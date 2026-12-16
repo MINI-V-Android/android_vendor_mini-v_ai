@@ -1,0 +1,12 @@
+license {
+    name: "miniv-eyeson-ort-license",
+    license_kinds: ["SPDX-license-identifier-MIT"],
+    license_text: ["LICENSE"],
+}
+
+cc_library_headers {
+    name: "miniv-eyeson-ort-headers",
+    vendor_available: true,
+    licenses: ["miniv-eyeson-ort-license"],
+    export_system_include_dirs: ["headers"],
+}

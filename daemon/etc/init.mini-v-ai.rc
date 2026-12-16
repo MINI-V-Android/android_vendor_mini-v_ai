@@ -8,6 +8,7 @@ service miniv_ai /vendor/bin/ai_daemon
     user system
     group system
     interface aidl vendor.miniv.ai.IMiniVAiHal/default
+    interface aidl vendor.miniv.ai.eyeson.IEyesOnHal/default
     socket miniv_ai stream 0660 system system
     ## disabled
     seclabel u:r:miniv_ai:s0

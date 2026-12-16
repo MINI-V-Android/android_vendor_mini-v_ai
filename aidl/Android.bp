@@ -26,3 +26,19 @@ aidl_interface {
     frozen: true,
 
 }
+
+aidl_interface {
+    name: "vendor-miniv-eyeson-aidl",
+    vendor_available: true,
+    srcs: ["vendor/miniv/ai/eyeson/*.aidl"],
+    stability: "vintf",
+    frozen: true,
+    versions_with_info: [
+        { version: "1", imports: [] },
+    ],
+    backend: {
+        cpp: { enabled: false },
+        java: { enabled: true },
+        ndk: { enabled: true },
+    },
+}

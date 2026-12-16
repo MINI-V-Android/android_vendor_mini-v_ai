@@ -24,3 +24,6 @@ permissive miniv_ai;
 
 allow miniv_ai miniv_ai_data_file:dir { create_dir_perms };
 allow miniv_ai miniv_ai_data_file:file { create_file_perms };
+# The system bridge copies the trusted frame into a system_server memfd.
+allow miniv_ai system_server:fd use;
+allow miniv_ai system_server_tmpfs:file { getattr map read };

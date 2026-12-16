@@ -1,3 +1,5 @@
 .DS_Store
 **/.DS_Store
 /prebuilts/npu/b13043/
+/prebuilts/eyeson-runtime/
+/prebuilts/.eyeson-runtime.*/
