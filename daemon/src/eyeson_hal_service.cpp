@@ -1,5 +1,6 @@
 #include "eyeson_hal_service.h"
 #include "miniv_log.h"
+#include "cnn_htp_activity.h"
 
 #include <android-base/logging.h>
 #include <android/binder_ibinder.h>
@@ -19,17 +20,6 @@ constexpr char kTag[] = "EyesOnCNN";
 constexpr char kModelPath[] = "/data/vendor/miniv_ai/models/eyeson-yolov6n.onnx";
 constexpr char kOrtPath[] = "/vendor/lib64/eyeson/libonnxruntime.so";
 constexpr char kQnnPath[] = "/vendor/lib64/eyeson/libQnnHtp.so";
-
-class CnnActivity {
- public:
-  explicit CnnActivity(InferenceManager* manager) : manager_(manager) {
-    manager_->setCnnActive(true);
-  }
-  ~CnnActivity() { manager_->setCnnActive(false); }
-
- private:
-  InferenceManager* manager_;
-};
 
 bool validStreamId(const std::string& value) {
   return value.size() == 32 && std::all_of(value.begin(), value.end(), [](char digit) {
@@ -77,9 +67,17 @@ ndk::ScopedAStatus EyesOnHalService::detectFrame(const std::string& stream_id,
     }
     return ndk::ScopedAStatus::ok();
   }
+  CnnHtpActivity activity;
+  if (!activity.lockForDetection()) {
+    result->status = UNAVAILABLE;
+    MinivWorkloadLog(ANDROID_LOG_ERROR, kTag, false,
+                     "status=htp_gate_unavailable stream=%s frame=%lld", stream_id.c_str(),
+                     static_cast<long long>(frame_id));
+    return ndk::ScopedAStatus::ok();
+  }
+
   void* mapped = mmap(nullptr, kEyesOnRgbaBytes, PROT_READ, MAP_SHARED, rgba.get(), 0);
   if (mapped == MAP_FAILED) return ndk::ScopedAStatus::fromExceptionCode(EX_ILLEGAL_ARGUMENT);
-  CnnActivity activity(manager_);
   long long setupUs = 0;
   unsigned long long missing = 0;
   long long receiveGapUs = 0;

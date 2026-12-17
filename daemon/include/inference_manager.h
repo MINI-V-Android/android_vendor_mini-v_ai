@@ -21,7 +21,6 @@ public:
                     std::function<bool(const std::string&)> onToken,
                     std::function<void(const std::string&)> onDone);
   void cancelVision(const std::string& requestId);
-  void setCnnActive(bool active);
 
 private:
   struct Request;
@@ -33,7 +32,6 @@ private:
   std::condition_variable mWake;
   std::shared_ptr<Request> mRequest;
   bool mStopping = false;
-  bool mCnnActive = false;
   std::thread mWorker;
 };
 

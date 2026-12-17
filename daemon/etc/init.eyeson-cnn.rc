@@ -1,0 +1,10 @@
+service eyeson_cnn /vendor/bin/eyeson_cnn_daemon
+    class hal
+    user system
+    group system
+    interface aidl vendor.miniv.ai.eyeson.IEyesOnHal/default
+    seclabel u:r:miniv_ai:s0
+    setenv ADSP_LIBRARY_PATH /vendor/lib64/rfsa/adsp
+    setenv CDSP_LIBRARY_PATH /vendor/lib64/rfsa/adsp
+    setenv LD_LIBRARY_PATH /vendor/lib64/eyeson:/vendor/lib64
+    stdio_to_kmsg

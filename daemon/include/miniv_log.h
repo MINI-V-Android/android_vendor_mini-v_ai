@@ -1,8 +1,13 @@
 #pragma once
 
+#include <string_view>
+
 namespace miniv::ai {
 
-void InitMinivLog();
+void InitMinivLog(const char* directory = "/data/vendor/miniv_ai/logs");
+void InitMinivBackendLog();
+void MinivBackendFileLog(const char* tag, std::string_view message,
+                         bool profile = false, bool independent = false);
 void MinivLog(int priority, const char *tag, const char *format, ...)
     __attribute__((format(printf, 3, 4)));
 

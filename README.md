@@ -14,7 +14,7 @@ VINTF HAL 인스턴스와 `vendor-miniv-ai-aidl-V1-ndk`를 기존대로 사용�
    ```
 
 2. fuxi의 Android 소스 트리에서 이 브랜치를 `vendor/mini-v/ai`로 사용하고
-   `m ai_daemon ai_daemon_cli`를 실행합니다. OpenCL 백엔드는
+   `m ai_daemon eyeson_cnn_daemon ai_daemon_cli`를 실행합니다. OpenCL 백엔드는
    `prebuilts/npu/b13043-fuxi/libggml-opencl.so`를 사용합니다. llama.cpp
    b13043의 `ggml-opencl` 타깃을 NDK r28b와 OpenCL-Headers v2025.07.22로
    빌드해 [SM8550 벤더 `libOpenCL.so`](https://github.com/MINI-V-Android/proprietary_vendor_xiaomi_sm8550-common/blob/cac7c1f8743e9ed48de1e8e31aec1be101a0414a/proprietary/vendor/lib64/libOpenCL.so)에 링크한 파일입니다.
@@ -26,6 +26,19 @@ VINTF HAL 인스턴스와 `vendor-miniv-ai-aidl-V1-ndk`를 기존대로 사용�
 
 이 실험 빌드의 `AUTO`와 `SINGLE`은 `HTP0:0`에서 N=1 스트리밍을 사용합니다.
 정밀도는 `GGML_HEXAGON_MM_SELECT=2`, `GGML_HEXAGON_OPLOWER=0`으로 고정됩니다.
+
+## EyesOn CNN 데몬
+
+`eyeson_cnn` 서비스는 `/vendor/bin/eyeson_cnn_daemon`에서 기존
+`vendor.miniv.ai.eyeson.IEyesOnHal/default` 인스턴스를 등록합니다.
+YOLOv6n과 QNN HTP는 이 프로세스에 로드합니다. 채팅·VLM과 QNN GPU 이미지 인코더는
+`miniv_ai` 서비스에서 실행합니다. 두 프로세스는
+`/data/vendor/miniv_ai/cnn-htp.lock`으로 CNN HTP 실행 상태를 공유합니다.
+VLM은 다음 언어 배치를 보내기 전에 상태를 확인합니다.
+
+CNN의 일자별 로그는 `/data/vendor/miniv_ai/cnn-logs/`에서 확인합니다.
+프레임별 로그는 기존 `/data/vendor/miniv_ai/cnn-trace` 표시 파일을 만든 후
+`eyeson_cnn`을 재시작하면 켜집니다.
 
 ## EyesOn 이미지 인코더의 QNN GPU 경로
 

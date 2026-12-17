@@ -5,6 +5,7 @@ cc_library_shared {
     compile_multilib: "64",
     srcs: [
         "src/miniv_log.cpp",
+        "src/miniv_backend_log.cpp",
         "src/npu_llm_engine.cpp",
     ],
     local_include_dirs: ["include"],
@@ -29,16 +30,11 @@ cc_binary {
         "src/inference_manager.cpp",
         "src/vlm_engine.cpp",
         "src/qnn_vision_encoder.cpp",
-        "src/eyeson_detector.cpp",
-        "src/eyeson_hal_service.cpp",
     ],
     cppflags: ["-fexceptions"],
     local_include_dirs: ["include"],
     header_libs: ["miniv-eyeson-ort-headers"],
-    static_libs: [
-        "vendor-miniv-ai-aidl-V2-ndk",
-        "vendor-miniv-eyeson-aidl-V1-ndk",
-    ],
+    static_libs: ["vendor-miniv-ai-aidl-V2-ndk"],
     shared_libs: [
         "libbinder_ndk",
         "libdl",
@@ -50,6 +46,25 @@ cc_binary {
     ],
     required: [
         "libggml-htp-v73-skel-miniv",
+        "eyeson_cnn_daemon",
     ],
     init_rc: ["etc/init.mini-v-ai.rc"],
+}
+
+cc_binary {
+    name: "eyeson_cnn_daemon",
+    defaults: ["miniv_ai_defaults"],
+    compile_multilib: "64",
+    srcs: [
+        "eyeson_cnn_main.cpp",
+        "src/eyeson_detector.cpp",
+        "src/eyeson_hal_service.cpp",
+        "src/miniv_log.cpp",
+    ],
+    cppflags: ["-fexceptions"],
+    local_include_dirs: ["include"],
+    header_libs: ["miniv-eyeson-ort-headers"],
+    static_libs: ["vendor-miniv-eyeson-aidl-V1-ndk"],
+    shared_libs: ["libbinder_ndk", "libdl"],
+    init_rc: ["etc/init.eyeson-cnn.rc"],
 }

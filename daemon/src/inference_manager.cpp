@@ -1,6 +1,7 @@
 #include "inference_manager.h"
 
 #include "miniv_log.h"
+#include "cnn_htp_activity.h"
 
 #include <android/log.h>
 
@@ -67,12 +68,6 @@ void InferenceManager::cancelVision(const std::string& requestId) {
   }
 }
 
-void InferenceManager::setCnnActive(bool active) {
-  std::lock_guard lock(mMutex);
-  mCnnActive = active;
-  if (!active) mWake.notify_all();
-}
-
 void InferenceManager::runVision() {
   std::unique_lock lock(mMutex);
   bool used = false;
@@ -101,16 +96,27 @@ void InferenceManager::runVision() {
         return "shared_model_not_ready";
       }
       try {
-        return mVision.infer(language.model, language.beginVision(), request->id,
-                             request->question, request->maxTokens,
-                             request->evidence, request->cancelled, request->submitted,
-                             request->onToken, [this, &request] {
+        CnnHtpActivity activity;
+        bool gateError = false;
+        auto status = mVision.infer(language.model, language.beginVision(), request->id,
+                                    request->question, request->maxTokens, request->evidence,
+                                    request->cancelled, request->submitted, request->onToken, [&] {
           std::unique_lock admission(mMutex);
-          mWake.wait(admission, [this, &request] {
-            return !mCnnActive || request->cancelled.load() || mStopping;
-          });
-          return !mStopping && !request->cancelled.load();
+          const auto cancelled = [&] { return mStopping || request->cancelled.load(); };
+          while (!cancelled()) {
+            const auto state = activity.probe();
+            if (state == CnnHtpActivity::State::Idle) return true;
+            if (state == CnnHtpActivity::State::Error) {
+              gateError = true;
+              MinivWorkloadLog(ANDROID_LOG_ERROR, "EyesOnVLM", false,
+                               "query=%s status=htp_gate_unavailable", request->id.c_str());
+              return false;
+            }
+            mWake.wait_for(admission, std::chrono::milliseconds(2), cancelled);
+          }
+          return false;
         });
+        return gateError ? "htp_gate_unavailable" : status;
       } catch (const std::exception&) {
         mVision.unload();
         MinivWorkloadLog(ANDROID_LOG_ERROR, "EyesOnVLM", false,

@@ -8,7 +8,6 @@ service miniv_ai /vendor/bin/ai_daemon
     user system
     group system
     interface aidl vendor.miniv.ai.IMiniVAiHal/default
-    interface aidl vendor.miniv.ai.eyeson.IEyesOnHal/default
     socket miniv_ai stream 0660 system system
     ## disabled
     seclabel u:r:miniv_ai:s0
@@ -32,4 +31,5 @@ service htp_compute_svc /vendor/bin/htp_compute_test
     # start miniv_ai
 
 on property:vendor.miniv.ai.enabled=0
+    stop eyeson_cnn
     stop miniv_ai

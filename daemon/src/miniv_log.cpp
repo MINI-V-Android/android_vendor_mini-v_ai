@@ -8,7 +8,6 @@
 #include <cstdarg>
 #include <cstdint>
 #include <cstdio>
-#include <cstdlib>
 #include <ctime>
 #include <mutex>
 #include <string>
@@ -21,14 +20,10 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
-#include "llama.h"
-
 namespace miniv::ai {
 namespace {
 
-constexpr char kLogDir[] = "/data/vendor/miniv_ai/logs";
 constexpr char kCnnTraceFlag[] = "/data/vendor/miniv_ai/cnn-trace";
-constexpr char kProfileFlag[] = "/data/vendor/miniv_ai/hexagon-profile";
 constexpr char kLogTag[] = "MiniVLog";
 constexpr size_t kMaxDailyBytes = 16 * 1024 * 1024;
 constexpr size_t kMaxProfileBytes = 15 * 1024 * 1024;
@@ -36,11 +31,7 @@ constexpr size_t kDateLength = 10;
 
 std::atomic<uint64_t> gNextRequest{0};
 std::atomic<uint64_t> gActiveRequest{0};
-ggml_log_callback gPreviousLogger = nullptr;
-void *gPreviousLogData = nullptr;
-bool gProfileEnabled = false;
 bool gCnnTraceEnabled = false;
-thread_local const char* gVlmRequest = nullptr;
 
 bool isDailyLog(std::string_view name) {
   if (name.size() != kDateLength + 4 || !name.ends_with(".log")) return false;
@@ -56,9 +47,10 @@ bool isDailyLog(std::string_view name) {
 
 class DailyLog {
 public:
-  bool start() {
-    mkdir(kLogDir, 0700);
+  bool start(const char* directory) {
+    mkdir(directory, 0700);
     std::lock_guard lock(mMutex);
+    mDirectory = directory;
     mStarted = true;
     const auto now = std::time(nullptr);
     updateDay(now);
@@ -74,7 +66,6 @@ public:
     }
     mWake.notify_one();
     if (mWorkerStarted) pthread_join(mWorker, nullptr);
-    if (mStarted) llama_log_set(gPreviousLogger, gPreviousLogData);
     closeFile();
   }
 
@@ -131,7 +122,7 @@ private:
     char oldest[kDateLength + 1];
     if (std::mktime(&date) == -1 ||
         !std::strftime(oldest, sizeof(oldest), "%Y-%m-%d", &date)) return;
-    DIR *dir = opendir(kLogDir);
+    DIR *dir = opendir(mDirectory.c_str());
     if (!dir) return;
     while (const dirent *entry = readdir(dir)) {
       const std::string_view name(entry->d_name);
@@ -145,7 +136,7 @@ private:
   void openFile(std::time_t now) {
     if (mFile || mDay.empty() || mLastOpenAttempt == now) return;
     mLastOpenAttempt = now;
-    const auto path = std::string(kLogDir) + "/" + mDay + ".log";
+    const auto path = mDirectory + "/" + mDay + ".log";
     const int fd = open(path.c_str(), O_WRONLY | O_APPEND | O_CREAT | O_CLOEXEC | O_NOFOLLOW, 0600);
     if (fd < 0) return;
     struct stat file;
@@ -173,47 +164,26 @@ private:
   std::time_t mLastTimestamp = -1;
   std::time_t mLastOpenAttempt = -1;
   std::array<char, 20> mTimestamp{};
+  std::string mDirectory;
   std::string mDay;
 };
 
 DailyLog gDailyLog;
 
-void llamaLog(ggml_log_level level, const char *text, void *) {
-  const std::string_view message(text);
-  if (message.starts_with("ggml-hex: ") && message.find(" profile-op ") != message.npos) {
-    if (gProfileEnabled && gVlmRequest) {
-      const std::string line = std::string("query=") + gVlmRequest + " " + std::string(message);
-      gDailyLog.write("HexagonProfile", line, true, true);
-    } else if (gProfileEnabled) {
-      gDailyLog.write("HexagonProfile", message, true);
-    }
-    return;
-  }
-  if (gVlmRequest) return;
-  if (level == GGML_LOG_LEVEL_WARN || level == GGML_LOG_LEVEL_ERROR) {
-    gDailyLog.write(level == GGML_LOG_LEVEL_ERROR ? "llama.cpp E" : "llama.cpp W", message);
-  }
-  if (gPreviousLogger) gPreviousLogger(level, text, gPreviousLogData);
-}
-
 }  // namespace
 
-void InitMinivLog() {
+void InitMinivLog(const char* directory) {
   struct stat flag;
-  gProfileEnabled = lstat(kProfileFlag, &flag) == 0 && S_ISREG(flag.st_mode);
   gCnnTraceEnabled = lstat(kCnnTraceFlag, &flag) == 0 && S_ISREG(flag.st_mode);
-  const bool configured = setenv("GGML_HEXAGON_PROFILE", gProfileEnabled ? "1" : "0", 1) == 0;
-  if (!configured) gProfileEnabled = false;
-  if (!gDailyLog.start()) {
+  if (!gDailyLog.start(directory)) {
     __android_log_print(ANDROID_LOG_WARN, kLogTag, "Could not start full daily file logging");
   }
-  if (!configured) {
-    MinivLog(ANDROID_LOG_WARN, kLogTag, "Could not configure Hexagon profiling");
-  }
-  llama_log_get(&gPreviousLogger, &gPreviousLogData);
-  llama_log_set(llamaLog, nullptr);
-  MinivLog(ANDROID_LOG_INFO, kLogTag, "Daemon logging started; Hexagon profiling=%s CNN trace=%s",
-           gProfileEnabled ? "on" : "off", gCnnTraceEnabled ? "on" : "sampled");
+  MinivLog(ANDROID_LOG_INFO, kLogTag, "Daemon logging started; CNN trace=%s",
+           gCnnTraceEnabled ? "on" : "sampled");
+}
+
+void MinivBackendFileLog(const char* tag, std::string_view message, bool profile, bool independent) {
+  gDailyLog.write(tag, message, profile, independent);
 }
 
 void MinivLog(int priority, const char *tag, const char *format, ...) {
@@ -239,9 +209,6 @@ void MinivWorkloadLog(int priority, const char* tag, bool detail, const char* fo
 }
 
 bool CnnTraceEnabled() { return gCnnTraceEnabled; }
-
-VlmBackendLogScope::VlmBackendLogScope(const char* requestId) { gVlmRequest = requestId; }
-VlmBackendLogScope::~VlmBackendLogScope() { gVlmRequest = nullptr; }
 
 InferenceLogScope::InferenceLogScope() {
   gActiveRequest.store(gNextRequest.fetch_add(1, std::memory_order_relaxed) + 1,

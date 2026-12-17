@@ -18,7 +18,6 @@
 #include "miniv_log.h"
 #include "npu_llm_engine.h"
 #include "hal_service.h"
-#include "eyeson_hal_service.h"
 
 #include <android/binder_ibinder.h>
 #include <android/binder_manager.h>
@@ -205,6 +204,7 @@ int main(int argc, char **argv) {
   mkdir("/data/vendor/miniv_ai/sessions", 0700);
   mkdir(kModelDir, 0700);
   miniv::ai::InitMinivLog();
+  miniv::ai::InitMinivBackendLog();
 
   if (!gInferenceManager.loadDefaultLanguageModel(kDspLibDir)) {
     LOG(ERROR) << "NPU model load failed — HAL will report isReady()=false";
@@ -233,15 +233,6 @@ int main(int argc, char **argv) {
                << ": " << halStatus;
   } else {
     LOG(INFO) << "HAL registered: " << halInstance;
-  }
-
-  auto eyesOnHal = ndk::SharedRefBase::make<miniv::ai::EyesOnHalService>(&gInferenceManager);
-  const std::string eyesOnInstance =
-      std::string(miniv::ai::EyesOnHalService::descriptor) + "/default";
-  const binder_status_t eyesOnStatus =
-      AServiceManager_addService(eyesOnHal->asBinder().get(), eyesOnInstance.c_str());
-  if (eyesOnStatus != STATUS_OK) {
-    LOG(ERROR) << "EyesOn HAL registration failed: " << eyesOnStatus;
   }
 
   ABinderProcess_startThreadPool();
