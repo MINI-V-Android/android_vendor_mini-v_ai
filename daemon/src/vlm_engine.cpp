@@ -3,8 +3,8 @@
 #include "ggml-backend.h"
 #include "llama.h"
 #include "miniv_log.h"
-#include "mtmd.h"
-#include "mtmd-helper.h"
+#include <miniv-mtmd/mtmd.h>
+#include <miniv-mtmd/mtmd-helper.h>
 #include "qnn_vision_encoder.h"
 
 #include <android/log.h>

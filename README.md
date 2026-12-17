@@ -60,7 +60,9 @@ Vision GGUF의 메타데이터만 읽는 경로와 전처리 결과 접근은
 재빌드할 때는 llama.cpp 공식 b13043에 패치를 적용한 뒤 Android NDK r27d로
 arm64-v8a, android-30, `c++_static`, Release에서 `mtmd` 공유 라이브러리를 빌드합니다.
 `LLAMA_BUILD_MTMD=ON`, `MTMD_VIDEO=OFF`, `GGML_NATIVE=OFF`,
-`GGML_OPENMP=OFF`를 사용하고 소스 패치의 헤더와 함께 배치합니다.
+`GGML_OPENMP=OFF`를 사용합니다. 패치한 `mtmd.h`와 대응하는 `mtmd-helper.h`는
+`prebuilts/npu/b13043-mtmd/include/miniv-mtmd/`에 배치합니다. 데몬은 이 경로를
+명시해 Snapdragon 배포본의 동명 헤더와 구분합니다.
 
 아래는 기존 커스텀 백엔드와 N=2 경로의 참고 문서입니다.
 

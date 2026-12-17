@@ -1,7 +1,7 @@
 #include "qnn_vision_encoder.h"
 
 #include "eyeson_ort.h"
-#include "mtmd.h"
+#include <miniv-mtmd/mtmd.h>
 
 #include <unistd.h>
 
