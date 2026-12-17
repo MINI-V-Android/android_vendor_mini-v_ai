@@ -27,6 +27,36 @@ VINTF HAL 인스턴스와 `vendor-miniv-ai-aidl-V1-ndk`를 기존대로 사용�
 이 실험 빌드의 `AUTO`와 `SINGLE`은 `HTP0:0`에서 N=1 스트리밍을 사용합니다.
 정밀도는 `GGML_HEXAGON_MM_SELECT=2`, `GGML_HEXAGON_OPLOWER=0`으로 고정됩니다.
 
+## EyesOn 이미지 인코더의 QNN GPU 경로
+
+fuxi 빌드 트리에서 `bash vendor/mini-v/ai/tools/prepare-eyeson-runtime.sh`로
+QAIRT 2.42의 GPU 라이브러리를 준비합니다. 이미 HTP 런타임을 준비한 트리에서도
+이 명령을 다시 실행할 수 있습니다.
+
+QNN 인코더를 쓰려면 다음 파일을 기기의 `/data/vendor/miniv_ai/models/`에
+배치하고 `system:system` 소유권, 읽기 권한 및 `miniv_ai_data_file` 라벨을 확인합니다.
+ONNX의 상대 가중치 참조를 위해 두 파일명을 유지합니다.
+
+- `vision-616x448-adreno.onnx`
+- `vision-616x448-fp16.weights`
+
+`/data/vendor/miniv_ai/vlm-backend`가 `gpu` 또는 `split`이고 모든 근거 JPEG가
+640×480이면 QNN GPU 인코더를 사용합니다. 비전 GGUF는 이 경로에서도 이미지
+전처리와 언어 모델의 위치 정보 구성에 사용합니다. 다른 해상도, 모델 파일 부재,
+QNN 세션 초기화 실패 시에는 기존 mtmd 경로로 실행합니다.
+
+`EyesOnVLM`에서 `image_encoder=qnn_gpu`, `qnn_load_us`, `qnn_images`,
+`embedding_hits`로 로드·실행·재사용을 확인할 수 있습니다.
+QNN 초기화 비용은 `qnn_load_us`, 인코딩은 `image_encode_us`,
+언어 단계는 `prefill_us`와 `decode_us`로 기록합니다.
+
+Vision GGUF의 메타데이터만 읽는 경로와 전처리 결과 접근은
+`prebuilts/npu/b13043-mtmd/external-embeddings.patch`에 있습니다.
+재빌드할 때는 llama.cpp 공식 b13043에 패치를 적용한 뒤 Android NDK r27d로
+arm64-v8a, android-30, `c++_static`, Release에서 `mtmd` 공유 라이브러리를 빌드합니다.
+`LLAMA_BUILD_MTMD=ON`, `MTMD_VIDEO=OFF`, `GGML_NATIVE=OFF`,
+`GGML_OPENMP=OFF`를 사용하고 소스 패치의 헤더와 함께 배치합니다.
+
 아래는 기존 커스텀 백엔드와 N=2 경로의 참고 문서입니다.
 
 Android 기기(Qualcomm Snapdragon 8 Gen 2 / SM8550)의 Hexagon v73 HTP NPU를 활용하여 Vendor 레벨에서 온디바이스 LLM을 구동하고, Best-of-N (N=2) 병렬 생성 파이프라인 및 지연 스트리밍을 제공하는 핵심 서비스 모듈입니다.

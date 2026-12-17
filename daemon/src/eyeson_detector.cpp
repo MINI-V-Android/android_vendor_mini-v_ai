@@ -1,6 +1,6 @@
 #include "eyeson_detector.h"
 
-#include <dlfcn.h>
+#include "eyeson_ort.h"
 
 #include <algorithm>
 #include <array>
@@ -8,9 +8,6 @@
 #include <cmath>
 #include <stdexcept>
 #include <tuple>
-
-#define ORT_API_MANUAL_INIT
-#include "onnxruntime_cxx_api.h"
 
 namespace miniv::ai {
 namespace {
@@ -97,25 +94,8 @@ std::vector<EyesOnBox> decode(const std::vector<Ort::Value>& outputs) {
 }  // namespace
 
 struct EyesOnDetector::Runtime {
-  // libonnxruntime is opened once and kept resident for the process lifetime.
-  static void initializeOrt(const char* path) {
-    static const bool loaded = [path] {
-      void* library = dlopen(path, RTLD_NOW | RTLD_LOCAL);
-      if (!library) throw std::runtime_error(dlerror());
-      auto get_api = reinterpret_cast<decltype(&OrtGetApiBase)>(dlsym(library, "OrtGetApiBase"));
-      const OrtApi* api = get_api ? get_api()->GetApi(ORT_API_VERSION) : nullptr;
-      if (!api) {
-        dlclose(library);
-        throw std::runtime_error("ONNX Runtime C API version mismatch");
-      }
-      Ort::InitApi(api);
-      return true;
-    }();
-    (void)loaded;
-  }
-
   Runtime(const char* model_path, const char* ort_path, const char* qnn_path) {
-    initializeOrt(ort_path);
+    initializeEyesOnOrt(ort_path);
     environment = Ort::Env(ORT_LOGGING_LEVEL_WARNING, "EyesOn");
     Ort::SessionOptions options;
     options.SetIntraOpNumThreads(2);

@@ -28,6 +28,7 @@ cc_binary {
         "src/hal_vision.cpp",
         "src/inference_manager.cpp",
         "src/vlm_engine.cpp",
+        "src/qnn_vision_encoder.cpp",
         "src/eyeson_detector.cpp",
         "src/eyeson_hal_service.cpp",
     ],

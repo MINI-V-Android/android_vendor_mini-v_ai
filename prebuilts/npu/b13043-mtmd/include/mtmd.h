@@ -145,6 +145,12 @@ MTMD_API mtmd_context * mtmd_init_from_file(const char * mmproj_fname,
                                             const struct llama_model * text_model,
                                             const struct mtmd_context_params ctx_params);
 
+// MINI-V external image encoder. Normalize and tokenize with the same projector metadata.
+MTMD_API mtmd_context * miniv_mtmd_init_external(
+        const char * mmproj_fname, const struct llama_model * text_model, struct mtmd_context_params params);
+// Normalized interleaved RGB, owned by the image chunk.
+MTMD_API const float * miniv_mtmd_get_rgb(const mtmd_input_chunk * chunk, int * width, int * height);
+
 MTMD_API void mtmd_free(mtmd_context * ctx);
 
 // whether we need to set non-causal mask before llama_decode

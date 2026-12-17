@@ -1,0 +1,57 @@
+--- a/tools/mtmd/mtmd.cpp
++++ b/tools/mtmd/mtmd.cpp
+@@ -1665,8 +1665,37 @@
+         return nullptr;
+     }
+ }
+
++// Prepare image token positions for external embeddings without reading encoder weights.
++extern "C" MTMD_API mtmd_context * miniv_mtmd_init_external(
++        const char * mmproj_fname, const llama_model * text_model, mtmd_context_params params) {
++    try {
++        params.use_gpu = false;
++        params.device = nullptr;
++        params.warmup = false;
++        return new mtmd_context(mmproj_fname, text_model, params, true);
++    } catch (const std::exception & e) {
++        LOG_ERR("%s: error: %s\n", __func__, e.what());
++        return nullptr;
++    }
++}
++
++extern "C" MTMD_API const float * miniv_mtmd_get_rgb(
++        const mtmd_input_chunk * chunk, int * width, int * height) {
++    const auto * tokens = mtmd_input_chunk_get_tokens_image(chunk);
++    if (!tokens || tokens->batch_f32.entries.size() != 1) {
++        return nullptr;
++    }
++    const auto & image = tokens->batch_f32.entries.front();
++    if (image.is_placeholder()) {
++        return nullptr;
++    }
++    *width = image.nx();
++    *height = image.ny();
++    return image.get_ro_buf().data();
++}
++
+ void mtmd_free(mtmd_context * ctx) {
+     delete ctx;
+ }
+
+--- a/tools/mtmd/mtmd.h
++++ b/tools/mtmd/mtmd.h
+@@ -143,8 +143,14 @@
+ // return nullptr on failure
+ MTMD_API mtmd_context * mtmd_init_from_file(const char * mmproj_fname,
+                                             const struct llama_model * text_model,
+                                             const struct mtmd_context_params ctx_params);
++
++// MINI-V external image encoder. Normalize and tokenize with the same projector metadata.
++MTMD_API mtmd_context * miniv_mtmd_init_external(
++        const char * mmproj_fname, const struct llama_model * text_model, struct mtmd_context_params params);
++// Normalized interleaved RGB, owned by the image chunk.
++MTMD_API const float * miniv_mtmd_get_rgb(const mtmd_input_chunk * chunk, int * width, int * height);
+
+ MTMD_API void mtmd_free(mtmd_context * ctx);
+
+ // whether we need to set non-causal mask before llama_decode

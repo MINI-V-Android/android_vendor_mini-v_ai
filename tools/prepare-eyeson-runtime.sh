@@ -3,10 +3,6 @@ set -euo pipefail
 
 root=$(cd "$(dirname "$0")/.." && pwd)
 target="$root/prebuilts/eyeson-runtime"
-if [[ -e "$target" ]]; then
-    echo "EyesOn runtime already staged at $target" >&2
-    exit 1
-fi
 if [[ $# != 0 && $# != 2 ]]; then
     echo "Usage: $0 [onnxruntime-android-qnn-1.29.0.aar qnn-runtime-2.42.0.aar]" >&2
     exit 2
@@ -34,8 +30,8 @@ unzip -q "$stage/ort.aar" jni/arm64-v8a/libonnxruntime.so -d "$stage/runtime"
 unzip -q "$stage/qnn.aar" \
     jni/arm64-v8a/libQnnHtp.so jni/arm64-v8a/libQnnHtpPrepare.so \
     jni/arm64-v8a/libQnnHtpV73Stub.so jni/arm64-v8a/libQnnHtpV73Skel.so \
-    jni/arm64-v8a/libQnnSystem.so NOTICE.txt LICENSE.pdf -d "$stage/runtime"
-for lib in libonnxruntime libQnnHtp libQnnHtpPrepare libQnnHtpV73Stub libQnnHtpV73Skel libQnnSystem; do
+    jni/arm64-v8a/libQnnSystem.so jni/arm64-v8a/libQnnGpu.so NOTICE.txt LICENSE.pdf -d "$stage/runtime"
+for lib in libonnxruntime libQnnGpu libQnnHtp libQnnHtpPrepare libQnnHtpV73Stub libQnnHtpV73Skel libQnnSystem; do
     destination=eyeson
     if [[ "$lib" == "libQnnHtpV73Skel" ]]; then
         destination=rfsa/adsp
@@ -55,5 +51,12 @@ cc_prebuilt_library_shared {
 BLUEPRINT
     printf 'PRODUCT_PACKAGES += miniv-eyeson-%s\n' "$lib" >> "$stage/runtime/product.mk"
 done
-mv "$stage/runtime" "$target"
+if [[ -d "$target" ]]; then
+    # Install all libraries before publishing the updated Soong definitions.
+    mkdir -p "$target/jni/arm64-v8a"
+    mv "$stage/runtime/jni/arm64-v8a/"*.so "$target/jni/arm64-v8a/"
+    mv "$stage/runtime/"{NOTICE.txt,LICENSE.pdf,Android.bp,product.mk} "$target/"
+else
+    mv "$stage/runtime" "$target"
+fi
 printf 'Staged EyesOn runtime at %s\n' "$target"
