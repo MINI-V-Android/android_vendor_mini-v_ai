@@ -14,6 +14,7 @@ public:
   InferenceManager();
   ~InferenceManager();
 
+  bool loadDefaultLanguageModel(const std::string& dspLibDir);
   NpuLLMEngine& text() { return mText; }
   bool submitVision(std::string requestId, std::string question, int maxTokens,
                     std::vector<VisionImage> evidence,

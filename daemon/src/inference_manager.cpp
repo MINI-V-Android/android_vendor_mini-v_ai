@@ -22,6 +22,12 @@ struct InferenceManager::Request {
 
 InferenceManager::InferenceManager() : mWorker(&InferenceManager::runVision, this) {}
 
+bool InferenceManager::loadDefaultLanguageModel(const std::string& dspLibDir) {
+  // QNN graph compilation peaks in memory. Do it before the shared 3B model.
+  mVision.prepareQnn("startup");
+  return mText.load(kEyesOnLanguageModel, dspLibDir, /*nCtx=*/2048, /*nThreads=*/4);
+}
+
 InferenceManager::~InferenceManager() {
   {
     std::lock_guard lock(mMutex);
@@ -74,7 +80,10 @@ void InferenceManager::runVision() {
     const auto hasWork = [this] { return mRequest || mStopping; };
     if (used && !mWake.wait_for(lock, kVisionIdle, hasWork)) {
       lock.unlock();
-      mVision.unload();
+      {
+        auto language = mText.acquireModel();
+        mVision.unload();
+      }
       MinivWorkloadLog(ANDROID_LOG_INFO, "EyesOnVLM", false, "event=idle_unload");
       lock.lock();
       used = false;
@@ -84,22 +93,32 @@ void InferenceManager::runVision() {
 
     auto request = mRequest;
     lock.unlock();
-    std::string result;
-    try {
-      result = mVision.infer(request->id, request->question, request->maxTokens, request->evidence,
-                             request->cancelled, request->submitted, request->onToken, [this, &request] {
-        std::unique_lock admission(mMutex);
-        mWake.wait(admission, [this, &request] {
-          return !mCnnActive || request->cancelled.load() || mStopping;
+    auto run = [&]() -> std::string {
+      auto language = mText.acquireModel();
+      if (!language.model) {
+        MinivWorkloadLog(ANDROID_LOG_WARN, "EyesOnVLM", false,
+                         "query=%s status=shared_model_not_ready", request->id.c_str());
+        return "shared_model_not_ready";
+      }
+      try {
+        return mVision.infer(language.model, language.beginVision(), request->id,
+                             request->question, request->maxTokens,
+                             request->evidence, request->cancelled, request->submitted,
+                             request->onToken, [this, &request] {
+          std::unique_lock admission(mMutex);
+          mWake.wait(admission, [this, &request] {
+            return !mCnnActive || request->cancelled.load() || mStopping;
+          });
+          return !mStopping && !request->cancelled.load();
         });
-        return !mStopping && !request->cancelled.load();
-      });
-    } catch (const std::exception&) {
-      mVision.unload();
-      MinivWorkloadLog(ANDROID_LOG_ERROR, "EyesOnVLM", false,
-                       "query=%s status=worker_exception", request->id.c_str());
-      result = "worker_exception";
-    }
+      } catch (const std::exception&) {
+        mVision.unload();
+        MinivWorkloadLog(ANDROID_LOG_ERROR, "EyesOnVLM", false,
+                         "query=%s status=worker_exception", request->id.c_str());
+        return "worker_exception";
+      }
+    };
+    const std::string result = run();
     lock.lock();
     mRequest.reset();
     lock.unlock();

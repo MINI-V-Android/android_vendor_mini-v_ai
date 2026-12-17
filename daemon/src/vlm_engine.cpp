@@ -11,7 +11,6 @@
 
 #include <algorithm>
 #include <array>
-#include <cstdlib>
 #include <fstream>
 #include <stdexcept>
 #include <string_view>
@@ -20,12 +19,8 @@ namespace miniv::ai {
 namespace {
 
 using Clock = std::chrono::steady_clock;
-constexpr char kModel[] = "/data/vendor/miniv_ai/models/eyeson-qwen2.5-vl-3b.gguf";
 constexpr char kProjector[] = "/data/vendor/miniv_ai/models/eyeson-qwen2.5-vl-3b-mmproj.gguf";
-constexpr char kBackendFile[] = "/data/vendor/miniv_ai/vlm-backend";
 constexpr char kTag[] = "EyesOnVLM";
-constexpr int kContext = 2048;
-constexpr int kBatch = 512;
 constexpr int kImageTokens = 384;
 // The fuxi GPU compiler goes through a several-GiB temporary allocation.
 // Reserve room for the 3B decoder and its prefill graph after finalization.
@@ -49,15 +44,6 @@ long long availableMemoryKb() {
 
 long long usSince(Clock::time_point start) {
   return std::chrono::duration_cast<std::chrono::microseconds>(Clock::now() - start).count();
-}
-
-std::string backendProfile() {
-  const char* forTest = std::getenv("MINIV_EYESON_VLM_BACKEND");
-  if (forTest) return forTest;
-  std::ifstream config(kBackendFile);
-  std::string profile;
-  if (config >> profile && profile.size() <= 8) return profile;
-  return "gpu";
 }
 
 std::string tokenPiece(const llama_vocab* vocab, llama_token token) {
@@ -92,48 +78,13 @@ struct VlmEngine::Models {
     std::vector<float> embedding;
   };
 
-  Models(std::string profile, bool requestQnn)
-      : profile(std::move(profile)), requestQnn(requestQnn) {}
+  Models(std::shared_ptr<llama_model> model, bool useQnn)
+      : model(std::move(model)), useQnn(useQnn) {}
 
-  std::string load(long long& qnnLoadUs, const std::string& requestId) {
-    const bool gpu = profile == "gpu";
-    const bool split = profile == "split";
-    if (!gpu && !split && profile != "cpu") return "invalid_backend";
-    // Finalization temporarily needs more memory than a running QNN session.
-    // Finish it before loading the language model or allocating its KV cache.
-    if (requestQnn) {
-      const auto start = Clock::now();
-      try {
-        if (availableMemoryKb() < kQnnCompileMemoryKb) {
-          throw std::runtime_error("low_memory_before_qnn_compile");
-        }
-        qnnVision = std::make_unique<QnnVisionEncoder>();
-        if (availableMemoryKb() < kQnnDecoderLoadMemoryKb) {
-          throw std::runtime_error("low_memory_after_qnn_compile");
-        }
-      } catch (const std::exception& error) {
-        qnnVision.reset();
-        MinivWorkloadLog(ANDROID_LOG_WARN, kTag, false,
-                         "query=%s event=qnn_load_fallback reason=%s", requestId.c_str(), error.what());
-      }
-      qnnLoadUs = usSince(start);
-    }
-
-    auto textDevice = (gpu || split)
-        ? ggml_backend_dev_by_name(split ? "HTP0:0" : "GPUOpenCL") : nullptr;
-    auto visionDevice = (gpu || split) && !qnnVision
-        ? ggml_backend_dev_by_name("GPUOpenCL") : nullptr;
-    if ((gpu || split) && (!textDevice || (!qnnVision && !visionDevice))) return "backend_unavailable";
-
-    ggml_backend_dev_t devices[] = {textDevice, nullptr};
-    auto params = llama_model_default_params();
-    params.devices = devices;
-    params.n_gpu_layers = textDevice ? -1 : 0;
-    params.split_mode = LLAMA_SPLIT_MODE_NONE;
-    model.reset(llama_model_load_from_file(kModel, params));
-    if (!model) return "model_load_failed";
-
-    if (split && visionDevice) {
+  std::string load(const std::string& requestId) {
+    auto visionDevice = useQnn ? nullptr : ggml_backend_dev_by_name("GPUOpenCL");
+    if (!useQnn) {
+      if (!visionDevice) return "backend_unavailable";
       visionBackend.reset(ggml_backend_dev_init(visionDevice, nullptr));
       if (!visionBackend) return "backend_unavailable";
     }
@@ -147,22 +98,20 @@ struct VlmEngine::Models {
     // The library's debug output can contain prompt text. Report our own stage
     // failures and device selections instead.
     mtmd_log_set([](ggml_log_level, const char*, void*) {}, nullptr);
-    projector.reset(qnnVision ? miniv_mtmd_init_external(kProjector, model.get(), visionParams)
+    projector.reset(useQnn ? miniv_mtmd_init_external(kProjector, model.get(), visionParams)
                               : mtmd_init_from_file(kProjector, model.get(), visionParams));
     if (!projector || !mtmd_support_vision(projector.get())) return "projector_load_failed";
 
-    MinivWorkloadLog(ANDROID_LOG_INFO, kTag, false, "backend_profile=%s requested_decoder=%s requested_projector=%s",
-                     profile.c_str(), textDevice ? ggml_backend_dev_name(textDevice) : "CPU",
-                     qnnVision ? "QNN_GPU" : visionDevice ? ggml_backend_dev_name(visionDevice) : "CPU");
+    MinivWorkloadLog(ANDROID_LOG_INFO, kTag, false,
+                     "query=%s backend_profile=split requested_decoder=HTP0:0 shared_model=1 "
+                     "requested_projector=%s", requestId.c_str(), useQnn ? "QNN_GPU" : "GPUOpenCL");
     return {};
   }
 
-  std::string profile;
-  std::unique_ptr<llama_model, decltype(&llama_model_free)> model{nullptr, llama_model_free};
+  std::shared_ptr<llama_model> model;
   std::unique_ptr<ggml_backend, decltype(&ggml_backend_free)> visionBackend{nullptr, ggml_backend_free};
   mtmd::context_ptr projector;
-  bool requestQnn;
-  std::unique_ptr<QnnVisionEncoder> qnnVision;
+  bool useQnn;
   std::array<CachedImage, 2> images;
   size_t nextImage = 0;
 };
@@ -171,7 +120,29 @@ VlmEngine::VlmEngine() = default;
 VlmEngine::~VlmEngine() = default;
 void VlmEngine::unload() { mModels.reset(); }
 
-std::string VlmEngine::infer(const std::string& requestId, const std::string& question,
+long long VlmEngine::prepareQnn(const std::string& requestId) {
+  if (mQnnVision || !QnnVisionEncoder::filesAvailable()) return 0;
+  const auto start = Clock::now();
+  try {
+    if (availableMemoryKb() < kQnnCompileMemoryKb) {
+      throw std::runtime_error("low_memory_before_qnn_compile");
+    }
+    mQnnVision = std::make_unique<QnnVisionEncoder>();
+    if (availableMemoryKb() < kQnnDecoderLoadMemoryKb) {
+      throw std::runtime_error("low_memory_after_qnn_compile");
+    }
+    MinivWorkloadLog(ANDROID_LOG_INFO, kTag, false, "query=%s event=qnn_ready qnn_load_us=%lld",
+                     requestId.c_str(), usSince(start));
+  } catch (const std::exception& error) {
+    mQnnVision.reset();
+    MinivWorkloadLog(ANDROID_LOG_WARN, kTag, false,
+                     "query=%s event=qnn_load_fallback reason=%s", requestId.c_str(), error.what());
+  }
+  return usSince(start);
+}
+
+std::string VlmEngine::infer(const std::shared_ptr<llama_model>& model, llama_context* context,
+                            const std::string& requestId, const std::string& question,
                             int maxTokens, const std::vector<VisionImage>& evidence,
                             const std::atomic<bool>& cancelled, Clock::time_point submitted,
                             const std::function<bool(const std::string&)>& onToken,
@@ -179,7 +150,6 @@ std::string VlmEngine::infer(const std::string& requestId, const std::string& qu
   VlmBackendLogScope backendLog(requestId.c_str());
   const auto started = Clock::now();
   const auto queueUs = std::chrono::duration_cast<std::chrono::microseconds>(started - submitted).count();
-  const auto profile = backendProfile();
   long long htpWaitUs = 0;
   long long modelUs = 0, jpegUs = 0, qnnLoadUs = 0, encodeUs = 0;
   long long imagePrefillUs = 0, textPrefillUs = 0, firstUs = -1, decodeUs = 0;
@@ -193,7 +163,7 @@ std::string VlmEngine::infer(const std::string& requestId, const std::string& qu
         "image_tokens=%zu embedding_hits=%d output_tokens=%d image_encoder=%s qnn_load_us=%lld qnn_images=%zu "
         "image_prefill_us=%lld text_prefill_us=%lld",
         requestId.c_str(), status.empty() ? "ok" : status.c_str(),
-        mModels ? mModels->profile.c_str() : "unloaded", static_cast<long long>(queueUs),
+        "split", static_cast<long long>(queueUs),
         modelUs, jpegUs, encodeUs, imagePrefillUs + textPrefillUs, firstUs, decodeUs, htpWaitUs, usSince(submitted),
         evidence.size(), imageTokens, cacheHits, outputTokens, encoder, qnnLoadUs, qnnImages,
         imagePrefillUs, textPrefillUs);
@@ -202,7 +172,7 @@ std::string VlmEngine::infer(const std::string& requestId, const std::string& qu
 
   auto admitDecode = [&] {
     if (cancelled.load()) return false;
-    if (profile != "split" || !awaitHtp) return true;
+    if (!awaitHtp) return true;
     const auto waiting = Clock::now();
     const bool admitted = awaitHtp();
     htpWaitUs += usSince(waiting);
@@ -213,7 +183,7 @@ std::string VlmEngine::infer(const std::string& requestId, const std::string& qu
   if (cancelled.load()) return finish("cancelled");
   const auto init = mtmd_helper_init_opt_default();
   const auto validationStarted = Clock::now();
-  bool requestQnn = (profile == "gpu" || profile == "split") && QnnVisionEncoder::filesAvailable();
+  bool requestQnn = true;
   for (const auto& image : evidence) {
     mtmd_helper_media_meta meta{};
     if (image.jpeg.size() < 4 || image.jpeg[0] != 0xff || image.jpeg[1] != 0xd8 ||
@@ -225,35 +195,27 @@ std::string VlmEngine::infer(const std::string& requestId, const std::string& qu
     requestQnn = requestQnn && meta.width == 640 && meta.height == 480;
   }
   jpegUs = usSince(validationStarted);
-  if (!mModels || mModels->profile != profile || mModels->requestQnn != requestQnn) {
+  if (requestQnn) qnnLoadUs = prepareQnn(requestId);
+  const bool useQnn = requestQnn && mQnnVision != nullptr;
+  if (!mModels || mModels->model != model || mModels->useQnn != useQnn) {
     unload();
-    auto models = std::make_unique<Models>(profile, requestQnn);
-    if (!admitDecode()) return finish("cancelled");
+    auto models = std::make_unique<Models>(model, useQnn);
     const auto start = Clock::now();
-    auto error = models->load(qnnLoadUs, requestId);
-    modelUs = usSince(start) - qnnLoadUs;
+    auto error = models->load(requestId);
+    modelUs = usSince(start);
     if (!error.empty()) return finish(error);
     mModels = std::move(models);
   }
 
   if (!admitDecode()) return finish("cancelled");
-  encoder = mModels->qnnVision ? "qnn_gpu" : "mtmd";
-  if (mModels->qnnVision && availableMemoryKb() < kQnnPrefillMemoryKb) {
+  encoder = useQnn ? "qnn_gpu" : "mtmd";
+  if (useQnn && availableMemoryKb() < kQnnPrefillMemoryKb) {
     auto status = finish("qnn_vision_low_memory");
     unload();
+    mQnnVision.reset();
     return status;
   }
-  auto params = llama_context_default_params();
-  params.n_ctx = kContext;
-  params.n_batch = kBatch;
-  params.n_ubatch = kBatch;
-  params.n_seq_max = 1;
-  params.n_threads = 4;
-  params.n_threads_batch = 4;
-  std::unique_ptr<llama_context, decltype(&llama_free)> context(
-      llama_init_from_model(mModels->model.get(), params), llama_free);
-  if (!context) return finish("context_create_failed");
-
+  const auto batchSize = llama_n_batch(context);
   auto* projector = mModels->projector.get();
   std::vector<mtmd::bitmap_ptr> bitmaps;
   std::vector<const mtmd_bitmap*> images;
@@ -285,7 +247,7 @@ std::string VlmEngine::infer(const std::string& requestId, const std::string& qu
   if (mtmd_tokenize(projector, chunks.get(), &input, images.data(), images.size()) != 0) {
     return finish("tokenize_failed");
   }
-  if (mtmd_helper_get_n_tokens(chunks.get()) + maxTokens > llama_n_ctx(context.get())) {
+  if (mtmd_helper_get_n_tokens(chunks.get()) + maxTokens > llama_n_ctx(context)) {
     return finish("context_budget_exceeded");
   }
 
@@ -300,7 +262,7 @@ std::string VlmEngine::infer(const std::string& requestId, const std::string& qu
       const size_t tokens = mtmd_input_chunk_get_n_tokens(chunk);
       imageTokens += tokens;
       const size_t samples = tokens * llama_model_n_embd_inp(mModels->model.get());
-      if (samples == 0 || tokens > kBatch) return finish("image_budget_exceeded");
+      if (samples == 0 || tokens > kImageTokens) return finish("image_budget_exceeded");
       auto hit = std::find_if(mModels->images.begin(), mModels->images.end(),
           [&](const Models::CachedImage& cached) {
             return cached.embedding.size() == samples && cached.jpeg == jpeg;
@@ -312,9 +274,9 @@ std::string VlmEngine::infer(const std::string& requestId, const std::string& qu
       } else {
         const auto start = Clock::now();
         std::vector<float> encoded;
-        if (mModels->qnnVision) {
+        if (useQnn) {
           try {
-            encoded = mModels->qnnVision->encode(chunk);
+            encoded = mQnnVision->encode(chunk);
             if (encoded.size() != samples) throw std::runtime_error("QNN embedding size mismatch");
             ++qnnImages;
           } catch (const std::exception& error) {
@@ -336,20 +298,20 @@ std::string VlmEngine::infer(const std::string& requestId, const std::string& qu
       }
       if (!admitDecode()) return finish("cancelled");
       const auto start = Clock::now();
-      if (mtmd_helper_decode_image_chunk(projector, context.get(), chunk, embedding, pos, 0,
-                                        kBatch, &pos, nullptr, nullptr) != 0) {
+      if (mtmd_helper_decode_image_chunk(projector, context, chunk, embedding, pos, 0,
+                                        batchSize, &pos, nullptr, nullptr) != 0) {
         return finish("image_prefill_failed");
       }
-      llama_synchronize(context.get());
+      llama_synchronize(context);
       imagePrefillUs += usSince(start);
     } else {
       if (!admitDecode()) return finish("cancelled");
       const auto start = Clock::now();
-      if (mtmd_helper_eval_chunk_single(projector, context.get(), chunk, pos, 0, kBatch,
+      if (mtmd_helper_eval_chunk_single(projector, context, chunk, pos, 0, batchSize,
                                         index + 1 == count, &pos) != 0) {
         return finish("text_prefill_failed");
       }
-      llama_synchronize(context.get());
+      llama_synchronize(context);
       textPrefillUs += usSince(start);
     }
   }
@@ -357,14 +319,14 @@ std::string VlmEngine::infer(const std::string& requestId, const std::string& qu
   const auto* vocab = llama_model_get_vocab(mModels->model.get());
   std::unique_ptr<llama_sampler, decltype(&llama_sampler_free)> sampler(llama_sampler_init_greedy(), llama_sampler_free);
   std::unique_ptr<llama_batch_ext, decltype(&llama_batch_ext_free)> batch(
-      llama_batch_ext_init(context.get()), llama_batch_ext_free);
+      llama_batch_ext_init(context), llama_batch_ext_free);
   if (!sampler || !batch) return finish("decode_setup_failed");
 
   const auto decodeStarted = Clock::now();
   std::string pending;
   for (; outputTokens < maxTokens; ++outputTokens) {
     if (cancelled.load()) return finish("cancelled");
-    const auto token = llama_sampler_sample(sampler.get(), context.get(), -1);
+    const auto token = llama_sampler_sample(sampler.get(), context, -1);
     if (llama_vocab_is_eog(vocab, token)) break;
     pending += tokenPiece(vocab, token);
     const size_t ready = completeUtf8(pending);
@@ -382,10 +344,10 @@ std::string VlmEngine::infer(const std::string& requestId, const std::string& qu
     const int index = llama_batch_ext_add_token(batch.get(), 0, token);
     if (index < 0 || !llama_batch_ext_set_pos(batch.get(), index, &pos) ||
         !llama_batch_ext_set_output_logits(batch.get(), index, true) ||
-        llama_process(context.get(), LLAMA_PROCESS_TYPE_DECODE, batch.get()) != 0) {
+        llama_process(context, LLAMA_PROCESS_TYPE_DECODE, batch.get()) != 0) {
       return finish("decode_failed");
     }
-    llama_synchronize(context.get());
+    llama_synchronize(context);
     ++pos;
   }
   decodeUs = usSince(decodeStarted);

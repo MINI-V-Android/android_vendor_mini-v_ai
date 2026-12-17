@@ -31,8 +31,6 @@ constexpr const char *kSocketName = "miniv_ai";
 constexpr int kBacklog = 4;
 constexpr const char *kDspLibDir = "/vendor/lib64/rfsa/adsp";
 constexpr const char *kModelDir = "/data/vendor/miniv_ai/models";
-constexpr const char *kModelPath =
-    "/data/vendor/miniv_ai/models/qwen2.5-1.5b-instruct-iq4nl-q8.gguf";
 
 std::atomic<bool> g_running{true};
 // miniv::ai::LLMEngine gEngine;
@@ -208,7 +206,7 @@ int main(int argc, char **argv) {
   mkdir(kModelDir, 0700);
   miniv::ai::InitMinivLog();
 
-  if (!gInferenceManager.text().load(kModelPath, kDspLibDir, /*nCtx=*/2048, /*nThreads=*/4)) {
+  if (!gInferenceManager.loadDefaultLanguageModel(kDspLibDir)) {
     LOG(ERROR) << "NPU model load failed — HAL will report isReady()=false";
   }
   // LOG(INFO) << "NPU auto-load disabled for diagnosis — use UDS npu_load manually";

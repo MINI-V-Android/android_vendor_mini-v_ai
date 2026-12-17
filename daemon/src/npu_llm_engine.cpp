@@ -25,7 +25,6 @@ namespace miniv::ai {
 namespace {
 
 constexpr char kHexagonDevice[] = "HTP0:0";
-constexpr uint32_t kBatchSize = 128;
 constexpr llama_seq_id kSequence = 0;
 constexpr size_t kMaxSwapFileBytes = 64 * 1024 * 1024;
 constexpr size_t kSwapFileHeaderBytes = 3 * sizeof(uint32_t);
@@ -108,8 +107,20 @@ NpuLLMEngine::~NpuLLMEngine() {
     clearSwapSlots();
     llama_free(mCtx);
   }
-  if (mModel) llama_model_free(mModel);
+  mModel.reset();
   if (!mDspLibDir.empty()) llama_backend_free();
+}
+
+NpuLLMEngine::ModelLease NpuLLMEngine::acquireModel() {
+  std::unique_lock lock(mMutex);
+  return {std::move(lock), mModelPath == kEyesOnLanguageModel ? mModel : nullptr, *this};
+}
+
+llama_context* NpuLLMEngine::ModelLease::beginVision() {
+  // Chat can restore this sequence from its existing swap slot on the next turn.
+  engine.saveActiveCache(-1);
+  engine.resetCache();
+  return engine.mCtx;
 }
 
 bool NpuLLMEngine::load(const std::string &modelPath, const std::string &dspLibDir,
@@ -128,7 +139,8 @@ bool NpuLLMEngine::load(const std::string &modelPath, const std::string &dspLibD
         setenv("ADSP_LIBRARY_PATH", dspLibDir.c_str(), 1) != 0 ||
         setenv("CDSP_LIBRARY_PATH", dspLibDir.c_str(), 1) != 0 ||
         setenv("GGML_HEXAGON_MM_SELECT", "2", 1) != 0 ||
-        setenv("GGML_HEXAGON_OPLOWER", "0", 1) != 0) {
+        setenv("GGML_HEXAGON_OPLOWER", "0", 1) != 0 ||
+        setenv("GGML_HEXAGON_HOSTBUF", "0", 1) != 0) {
       LOGE("Could not configure the Hexagon backend");
       return false;
     }
@@ -151,14 +163,15 @@ bool NpuLLMEngine::load(const std::string &modelPath, const std::string &dspLibD
   modelParams.n_gpu_layers = -1;
   modelParams.split_mode = LLAMA_SPLIT_MODE_NONE;
   modelParams.load_mode = LLAMA_LOAD_MODE_NONE;
-  std::unique_ptr<llama_model, decltype(&llama_model_free)> model(
+  modelParams.no_host = true;
+  std::shared_ptr<llama_model> model(
       llama_model_load_from_file(modelPath.c_str(), modelParams), llama_model_free);
   if (!model) return false;
 
   auto ctxParams = llama_context_default_params();
   ctxParams.n_ctx = nCtx;
   ctxParams.n_seq_max = 1;
-  ctxParams.n_batch = std::min(static_cast<uint32_t>(nCtx), kBatchSize);
+  ctxParams.n_batch = std::min(static_cast<uint32_t>(nCtx), kHtpLanguageBatchSize);
   ctxParams.n_ubatch = ctxParams.n_batch;
   ctxParams.n_threads = nThreads;
   ctxParams.n_threads_batch = nThreads;
@@ -180,9 +193,8 @@ bool NpuLLMEngine::load(const std::string &modelPath, const std::string &dspLibD
   batch.reset();
 
   if (mCtx) llama_free(mCtx);
-  if (mModel) llama_model_free(mModel);
   mCtx = ctx.release();
-  mModel = model.release();
+  mModel = std::move(model);
   mModelPath = modelPath;
   mSessions.clear();
   clearSwapSlots();
@@ -207,7 +219,7 @@ bool NpuLLMEngine::infer(int sessionId, const std::string &prompt, int maxTokens
   const bool sessionless = sessionId < 0;
   const auto previous = mSessions.find(sessionId);
   const size_t historySize = previous == mSessions.end() ? 0 : previous->second.size();
-  const llama_vocab *vocab = llama_model_get_vocab(mModel);
+  const llama_vocab *vocab = llama_model_get_vocab(mModel.get());
   const auto promptTokens = tokenize(vocab, prompt, historySize == 0);
   const size_t capacity = llama_n_ctx_seq(mCtx);
   if (promptTokens.empty() || historySize + promptTokens.size() >= capacity) {

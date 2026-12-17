@@ -18,7 +18,7 @@ VINTF HAL 인스턴스와 `vendor-miniv-ai-aidl-V1-ndk`를 기존대로 사용�
    `prebuilts/npu/b13043-fuxi/libggml-opencl.so`를 사용합니다. llama.cpp
    b13043의 `ggml-opencl` 타깃을 NDK r28b와 OpenCL-Headers v2025.07.22로
    빌드해 [SM8550 벤더 `libOpenCL.so`](https://github.com/MINI-V-Android/proprietary_vendor_xiaomi_sm8550-common/blob/cac7c1f8743e9ed48de1e8e31aec1be101a0414a/proprietary/vendor/lib64/libOpenCL.so)에 링크한 파일입니다.
-3. 기기의 `/data/vendor/miniv_ai/models/qwen2.5-1.5b-instruct-iq4nl-q8.gguf`에
+3. 기기의 `/data/vendor/miniv_ai/models/eyeson-qwen2.5-vl-3b.gguf`에
    표준 GGUF를 프로비저닝합니다. `system` 서비스가 읽을 수 있도록 소유자와
    `miniv_ai_data_file` 라벨을 확인합니다. 모델 준비 후 `miniv_ai`를 재시작합니다.
 4. 기존 HAL의 `isReady`, `createSession`, `inferStream`, `destroySession`으로
@@ -40,10 +40,15 @@ ONNX의 상대 가중치 참조를 위해 두 파일명을 유지합니다.
 - `vision-616x448-adreno.onnx`
 - `vision-616x448-fp16.weights`
 
-`/data/vendor/miniv_ai/vlm-backend`가 `gpu` 또는 `split`이고 모든 근거 JPEG가
-640×480이면 QNN GPU 인코더를 사용합니다. 비전 GGUF는 이 경로에서도 이미지
-전처리와 언어 모델의 위치 정보 구성에 사용합니다. 다른 해상도, 모델 파일 부재,
-QNN 세션 초기화 실패 시에는 기존 mtmd 경로로 실행합니다.
+MiniVChat과 EyesOn은 시작 시 한 번 로드한 Qwen2.5-VL 3B의 언어 가중치를
+`HTP0:0`에서 공유합니다. 두 요청은 HTP 컨텍스트 하나를 번갈아 사용합니다.
+EyesOn이 컨텍스트를 쓰기 전에 활성 MiniVChat 세션의 KV를 스왑 파일에 저장하고,
+다음 채팅에서 복원하거나 기존 토큰을 재처리합니다. HTP 프리필 배치는 128 토큰입니다.
+
+모든 근거 JPEG가 640×480이면 QNN GPU 인코더를 사용합니다. 기기에 QNN 파일이
+있으면 데몬은 3B 언어 모델을 로드하기 전에 인코더를 초기화해 메모리 피크를 피합니다.
+비전 GGUF는 이 경로에서도 이미지 전처리와 언어 모델의 위치 정보 구성에 사용합니다.
+다른 해상도, 모델 파일 부재, QNN 세션 초기화 실패 시에는 기존 mtmd GPU 경로로 실행합니다.
 
 `EyesOnVLM`에서 `image_encoder=qnn_gpu`, `qnn_load_us`, `qnn_images`,
 `embedding_hits`로 로드·실행·재사용을 확인할 수 있습니다.

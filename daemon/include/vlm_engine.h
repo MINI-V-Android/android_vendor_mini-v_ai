@@ -8,7 +8,12 @@
 #include <string>
 #include <vector>
 
+struct llama_context;
+struct llama_model;
+
 namespace miniv::ai {
+
+class QnnVisionEncoder;
 
 struct VisionImage {
   std::string streamId;
@@ -21,9 +26,11 @@ public:
   VlmEngine();
   ~VlmEngine();
   void unload();
+  long long prepareQnn(const std::string& requestId);
 
   // Called by a single worker. An empty result indicates successful completion.
-  std::string infer(const std::string& requestId, const std::string& question,
+  std::string infer(const std::shared_ptr<llama_model>& model, llama_context* context,
+                    const std::string& requestId, const std::string& question,
                     int maxTokens, const std::vector<VisionImage>& evidence,
                     const std::atomic<bool>& cancelled,
                     std::chrono::steady_clock::time_point submitted,
@@ -32,6 +39,7 @@ public:
 
 private:
   struct Models;
+  std::unique_ptr<QnnVisionEncoder> mQnnVision;
   std::unique_ptr<Models> mModels;
 };
 

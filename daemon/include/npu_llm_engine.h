@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <mutex>
 #include <string>
 #include <unordered_map>
@@ -13,6 +14,10 @@ struct llama_model;
 struct llama_context;
 
 namespace miniv::ai {
+
+inline constexpr char kEyesOnLanguageModel[] =
+    "/data/vendor/miniv_ai/models/eyeson-qwen2.5-vl-3b.gguf";
+inline constexpr uint32_t kHtpLanguageBatchSize = 128;
 
 enum class DecodeMode {
   AUTO = 0,
@@ -24,7 +29,17 @@ class NpuLLMEngine {
 public:
   using TokenCallback = std::function<void(const std::string &tokenText)>;
 
+  struct ModelLease {
+    std::unique_lock<std::mutex> lock;
+    std::shared_ptr<llama_model> model;
+    NpuLLMEngine& engine;
+
+    llama_context* beginVision();
+  };
+
   ~NpuLLMEngine();
+  // Share the model with image-conditioned inference under the same HTP lock.
+  ModelLease acquireModel();
 
   bool load(const std::string &modelPath, const std::string &dspLibDir,
             int nCtx, int nThreads);
@@ -52,7 +67,7 @@ private:
 
   mutable std::mutex mMutex;
   std::atomic<bool> mReady{false};
-  llama_model *mModel = nullptr;
+  std::shared_ptr<llama_model> mModel;
   llama_context *mCtx = nullptr;
   std::string mModelPath;
   std::string mDspLibDir;
