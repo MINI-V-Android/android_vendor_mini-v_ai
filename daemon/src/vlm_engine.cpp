@@ -235,9 +235,11 @@ std::string VlmEngine::infer(const std::shared_ptr<llama_model>& model, llama_co
   if (question.find(marker) != std::string::npos || question.find("<|") != std::string::npos) {
     return finish("reserved_prompt_marker");
   }
-  std::string prompt = "<|im_start|>system\nAnswer in the question's language using the selected images. "
-      "If the images do not answer the question, say what evidence is missing. "
-      "Answer briefly.<|im_end|>\n<|im_start|>user\n";
+  std::string prompt = "<|im_start|>system\nYou are EyesOn. If asked for your own name, "
+      "reply with exactly EyesOn. Otherwise, answer briefly in the question's language using the "
+      "selected images. If the images do not answer the question, say what evidence is missing. "
+      "Mention observation dates or clock times only when the question asks for them."
+      "<|im_end|>\n<|im_start|>user\n";
   for (size_t index = 0; index < images.size(); ++index) {
     prompt += "Image " + std::to_string(index + 1) + ": " + marker + "\n";
   }
